@@ -415,3 +415,9 @@ html, body {
 .card-grid-2 { padding: 2px; }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .view.active, .toast { animation: none; } }
+
+/* Unslop: skin yokken boş karakter sahnesi gösterilmez; etiketler normal yazı; en fazla 600 kalınlık. */
+.char-showcase:has(#heroSkinImg[hidden]){display:none}
+.eyebrow,.acc-kicker,.wordmark{letter-spacing:0}
+.wordmark,.acc-kicker,.acc-user,.page-head h2,.mod-title,.set-title,.set-name,.gold-chip,.green-chip,.gold-txt,.ip-pill small,.rail-avatar{font-weight:600}
+.display-sub{text-shadow:0 2px 0 rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.7)}
