@@ -28,7 +28,6 @@ public final class LumsmpClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		tr.lumsmp.client.hud.HudConfig.load();
-		tr.lumsmp.client.hud.SpotifyController.start();
 	}
 
 	public static boolean active() {
@@ -38,8 +37,10 @@ public final class LumsmpClient implements ClientModInitializer {
 	public static void connect(Screen parent) {
 		LOG.info("Sunucuya bağlanılıyor: {}", SERVER);
 		Minecraft minecraft = Minecraft.getInstance();
-		ConnectScreen.startConnecting(parent, minecraft, ServerAddress.parseString(SERVER),
-			new ServerData("LumSMP", SERVER, ServerData.Type.OTHER), false, null);
+		ServerData server = new ServerData("LumSMP", SERVER, ServerData.Type.OTHER);
+		// Bu kayıt her açılışta yeniden oluşur; izin burada verilmezse sunucunun kaynak paketi her girişte sorulur.
+		server.setResourcePackStatus(ServerData.ServerPackStatus.ENABLED);
+		ConnectScreen.startConnecting(parent, minecraft, ServerAddress.parseString(SERVER), server, false, null);
 	}
 
 	/** Logoyu açılış ekranındaki Mojang logosuyla aynı yere ve boyuta çizer (geçişte logo yerinde kalır). */

@@ -15,7 +15,7 @@ public final class ZoomController {
 	}
 
 	public static boolean isZooming() {
-		return zooming && HudConfig.zoomEnabled;
+		return zooming && Module.ZOOM.on;
 	}
 
 	public static float applyFov(float baseFov) {

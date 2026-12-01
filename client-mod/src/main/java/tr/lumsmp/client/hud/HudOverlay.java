@@ -5,296 +5,263 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
+import tr.lumsmp.client.ui.Draw;
+import tr.lumsmp.client.ui.Icon;
 
-/**
- * Oyun içi LumSMP HUD, Keystrokes, ToggleSprint, Spotify ve özel Crosshair çizicisi.
- */
+/** Ekrandaki HUD parçaları. Her parça ayrı yer, ölçek ve arka plan ayarına sahiptir. */
 public final class HudOverlay {
-	private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm");
-	private static final int BG_COLOR = 0xB80E0E1A;
-	private static final int BORDER_COLOR = 0x668B5CF6;
-	private static final int ACCENT_COLOR = 0xFFF5C969;
-	private static final int LABEL_COLOR = 0xFF9CA3AF;
-	private static final int VALUE_COLOR = 0xFFF8FAFC;
-
-	private static final EquipmentSlot[] ARMOR_SLOTS = {
-		EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
-	};
-
-	private static final Deque<Long> LEFT_CLICKS = new ArrayDeque<>();
-	private static final Deque<Long> RIGHT_CLICKS = new ArrayDeque<>();
-
-	public static int lastHudX, lastHudY, lastHudW, lastHudH;
-	public static int lastSpX, lastSpY, lastSpW, lastSpH;
-	public static boolean lastSpVisible;
-	public static int lastKeysX, lastKeysY, lastKeysW, lastKeysH;
-	public static boolean lastKeysVisible;
+	static final int MARGIN = 4;
+	private static final int PANEL = 0xB4101018, VALUE = 0xFFF5F5F7, LABEL = 0xFF9D9DAA, ACCENT = 0xFFFFC94D;
+	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+	private static final EquipmentSlot[] ARMOR = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+	private static final Deque<Long> LEFT = new ArrayDeque<>();
+	private static final Deque<Long> RIGHT = new ArrayDeque<>();
+	private static final Map<Module, int[]> BOUNDS = new EnumMap<>(Module.class);
+	private static boolean sprinting;
 
 	private HudOverlay() {}
 
-	private record HudLine(String label, String value, int valueColor) {}
-
 	public static synchronized void recordClick(int button) {
-		long now = System.currentTimeMillis();
-		if (button == 0) LEFT_CLICKS.addLast(now);
-		else if (button == 1) RIGHT_CLICKS.addLast(now);
+		if (button == 0) LEFT.addLast(System.currentTimeMillis());
+		else if (button == 1) RIGHT.addLast(System.currentTimeMillis());
 	}
 
-	private static synchronized int[] currentCps() {
-		long cutoff = System.currentTimeMillis() - 1000L;
-		while (!LEFT_CLICKS.isEmpty() && LEFT_CLICKS.peekFirst() < cutoff) LEFT_CLICKS.pollFirst();
-		while (!RIGHT_CLICKS.isEmpty() && RIGHT_CLICKS.peekFirst() < cutoff) RIGHT_CLICKS.pollFirst();
-		return new int[] { LEFT_CLICKS.size(), RIGHT_CLICKS.size() };
+	private static synchronized int[] cps() {
+		long cutoff = System.currentTimeMillis() - 1000;
+		while (!LEFT.isEmpty() && LEFT.peekFirst() < cutoff) LEFT.pollFirst();
+		while (!RIGHT.isEmpty() && RIGHT.peekFirst() < cutoff) RIGHT.pollFirst();
+		return new int[] {LEFT.size(), RIGHT.size()};
 	}
 
-	public static void renderCrosshair(GuiGraphicsExtractor graphics) {
-		Minecraft mc = Minecraft.getInstance();
-		if (mc.player == null || mc.gui.screen() != null) return;
-		int cx = graphics.guiWidth() / 2;
-		int cy = graphics.guiHeight() / 2;
-		int col = HudConfig.crosshairArgb();
-		int sh = 0xAA000000;
-
-		switch (HudConfig.crosshairStyle) {
-			case 1 -> { // Nokta
-				graphics.fill(cx - 2, cy - 2, cx + 2, cy + 2, sh);
-				graphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, col);
-			}
-			case 2 -> { // İnce Artı
-				graphics.fill(cx - 5, cy, cx - 1, cy + 1, col);
-				graphics.fill(cx + 2, cy, cx + 6, cy + 1, col);
-				graphics.fill(cx, cy - 5, cx + 1, cy - 1, col);
-				graphics.fill(cx, cy + 2, cx + 1, cy + 6, col);
-				graphics.fill(cx, cy, cx + 1, cy + 1, col);
-			}
-			case 3 -> { // Çember + Nokta
-				graphics.outline(cx - 4, cy - 4, 9, 9, col);
-				graphics.fill(cx, cy, cx + 1, cy + 1, col);
-			}
-			case 4 -> { // Kare
-				graphics.outline(cx - 3, cy - 3, 7, 7, sh);
-				graphics.outline(cx - 2, cy - 2, 5, 5, col);
-			}
-			default -> {}
-		}
+	/** Parçanın ekrandaki yeri (x, y, genişlik, yükseklik) — düzenleyici için. */
+	static int[] bounds(Module module) {
+		return BOUNDS.get(module);
 	}
 
-	public static void render(GuiGraphicsExtractor graphics) {
+	/** Oyunun HUD'u çizilirken. Düzenleyici açıkken parçaları ekranın kendisi çizer. */
+	public static void render(GuiGraphicsExtractor g) {
 		HudConfig.load();
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player == null || mc.level == null) return;
+		autoSprint(mc);
+		MediaWatcher.require(Module.MUSIC.on);
+		var screen = mc.gui.screen();
+		if (screen != null && !(screen instanceof net.minecraft.client.gui.screens.ChatScreen)) return;
+		elements(g, false);
+	}
 
+	private static void autoSprint(Minecraft mc) {
+		boolean wanted = Module.SPRINT.on && mc.gui.screen() == null && mc.options.keyUp.isDown();
+		// Koşu tuşunu basılı tutar: açlık, eğilme ve su kurallarını oyun kendisi uygular.
+		if (wanted) mc.options.keySprint.setDown(true);
+		else if (sprinting) mc.options.keySprint.setDown(false);
+		sprinting = wanted;
+	}
+
+	static void elements(GuiGraphicsExtractor g, boolean editing) {
+		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer player = mc.player;
-		// ToggleSprint: ileri yürürken eğilmiyorsa otomatik koş
-		if (HudConfig.toggleSprint && mc.gui.screen() == null && mc.options.keyUp.isDown() && !player.isShiftKeyDown()) {
-			player.setSprinting(true);
-		}
-		if (HudConfig.fullbright) {
-			HudConfig.applyFullbright();
-		}
-
-		if (!HudConfig.enabled) return;
-		boolean dragging = mc.gui.screen() instanceof HudDragScreen;
-		if (mc.gui.screen() != null && !(mc.gui.screen() instanceof HudConfigScreen) && !dragging) return;
-
-		Font font = mc.font;
-		List<HudLine> lines = new ArrayList<>();
-
-		if (HudConfig.showFps) {
-			int fps = mc.getFps();
-			int color = fps >= 60 ? 0xFF4ADE80 : (fps >= 30 ? 0xFFFACC15 : 0xFFF87171);
-			lines.add(new HudLine("FPS", String.valueOf(fps), color));
-		}
-		if (HudConfig.showPing) {
-			int ping = readPing(mc, player);
-			int color = ping < 0 ? LABEL_COLOR : (ping <= 60 ? 0xFF4ADE80 : (ping <= 130 ? 0xFFFACC15 : 0xFFF87171));
-			lines.add(new HudLine("PING", ping >= 0 ? ping + " ms" : "—", color));
-		}
-		if (HudConfig.showCps) {
-			int[] cps = currentCps();
-			lines.add(new HudLine("CPS", cps[0] + " | " + cps[1], 0xFFFDE68A));
-		}
-		if (HudConfig.showCoords) {
-			int x = (int) Math.floor(player.getX());
-			int y = (int) Math.floor(player.getY());
-			int z = (int) Math.floor(player.getZ());
-			lines.add(new HudLine("XYZ", x + "  " + y + "  " + z, VALUE_COLOR));
-		}
-		if (HudConfig.showDirection) {
-			lines.add(new HudLine("YÖN", cardinalDirection(player.getYRot()), 0xFFC4B5FD));
-		}
-		if (HudConfig.showClock) {
-			lines.add(new HudLine("SAAT", LocalTime.now().format(CLOCK_FMT), VALUE_COLOR));
-		}
-		if (HudConfig.toggleSprint) {
-			lines.add(new HudLine("KOŞU", player.isSprinting() ? "Aktif" : "Hazır", player.isSprinting() ? 0xFF4ADE80 : LABEL_COLOR));
-		}
-
-		List<ItemStack> armor = new ArrayList<>();
-		if (HudConfig.showArmor) {
-			for (EquipmentSlot slot : ARMOR_SLOTS) {
-				ItemStack stack = player.getItemBySlot(slot);
-				if (stack != null && !stack.isEmpty()) armor.add(stack);
-			}
-		}
-
-		int screenW = graphics.guiWidth();
-		int screenH = graphics.guiHeight();
-		int margin = 8;
-
-		// 1. Ana HUD Kartı
-		if (!lines.isEmpty() || !armor.isEmpty() || dragging) {
-			int padX = 7;
-			int padY = 5;
-			int lineH = 11;
-			int headerH = 12;
-
-			int boxW = font.width("LUMSMP  [RShift]") + padX * 2;
-			for (HudLine line : lines) {
-				int w = font.width(line.label + "  " + line.value) + padX * 2;
-				if (w > boxW) boxW = w;
-			}
-			if (!armor.isEmpty()) {
-				int armorW = armor.size() * 22 + padX * 2;
-				if (armorW > boxW) boxW = armorW;
-			}
-			int boxH = padY * 2 + headerH + lines.size() * lineH + (armor.isEmpty() ? 0 : 28);
-
-			int x = (HudConfig.hudX >= 0)
-				? Math.max(2, Math.min(screenW - boxW - 2, HudConfig.hudX))
-				: switch (HudConfig.corner) { case 1, 3 -> screenW - boxW - margin; default -> margin; };
-			int y = (HudConfig.hudY >= 0)
-				? Math.max(2, Math.min(screenH - boxH - 2, HudConfig.hudY))
-				: switch (HudConfig.corner) { case 2, 3 -> screenH - boxH - margin; default -> margin; };
-
-			lastHudX = x; lastHudY = y; lastHudW = boxW; lastHudH = boxH;
-
-			graphics.fill(x, y, x + boxW, y + boxH, BG_COLOR);
-			graphics.outline(x, y, boxW, boxH, dragging ? 0xFFF5C969 : BORDER_COLOR);
-			graphics.fill(x + 1, y + 1, x + boxW - 1, y + 2, 0xCCF5C969);
-
-			int curY = y + padY;
-			graphics.text(font, "LUMSMP", x + padX, curY, ACCENT_COLOR, true);
-			String hint = dragging ? "[SÜRÜKLE]" : "[RShift]";
-			graphics.text(font, hint, x + boxW - padX - font.width(hint), curY, dragging ? 0xFFF5C969 : 0xFF6B7280, false);
-			curY += headerH;
-
-			for (HudLine line : lines) {
-				graphics.text(font, line.label, x + padX, curY, LABEL_COLOR, true);
-				int valW = font.width(line.value);
-				graphics.text(font, line.value, x + boxW - padX - valW, curY, line.valueColor, true);
-				curY += lineH;
-			}
-
-			if (!armor.isEmpty()) {
-				curY += 2;
-				int ix = x + padX;
-				for (ItemStack stack : armor) {
-					graphics.item(stack, ix, curY);
-					if (stack.isDamageableItem() && stack.getMaxDamage() > 0) {
-						int pct = Math.max(0, Math.round(100f * (stack.getMaxDamage() - stack.getDamageValue()) / stack.getMaxDamage()));
-						int pColor = pct > 50 ? 0xFF4ADE80 : (pct > 20 ? 0xFFFACC15 : 0xFFF87171);
-						String pctStr = pct + "%";
-						graphics.text(font, pctStr, ix + 8 - font.width(pctStr) / 2, curY + 17, pColor, true);
-					}
-					ix += 22;
-				}
-			}
-
-			// 2. Spotify Now Playing Kartı
-			boolean showSp = HudConfig.showSpotify && (SpotifyController.isRunning() || dragging);
-			lastSpVisible = showSp;
-			if (showSp) {
-				String raw = SpotifyController.isRunning() ? SpotifyController.currentTrack() : "Spotify Önizleme — Sürükle";
-				if (raw.length() > 30) raw = raw.substring(0, 29) + "…";
-				String header = SpotifyController.isPlaying() ? "♫ SPOTIFY • ÇALIYOR" : "♫ SPOTIFY";
-				int spW = Math.max(boxW, Math.max(font.width(header), font.width(raw)) + padX * 2 + 4);
-				int spH = 29;
-				int spX = (HudConfig.spotifyX >= 0)
-					? Math.max(2, Math.min(screenW - spW - 2, HudConfig.spotifyX))
-					: ((HudConfig.corner == 1 || HudConfig.corner == 3) ? (screenW - spW - margin) : x);
-				int spY = (HudConfig.spotifyY >= 0)
-					? Math.max(2, Math.min(screenH - spH - 2, HudConfig.spotifyY))
-					: ((HudConfig.corner == 2 || HudConfig.corner == 3) ? (y - spH - 5) : (y + boxH + 5));
-
-				lastSpX = spX; lastSpY = spY; lastSpW = spW; lastSpH = spH;
-
-				graphics.fill(spX, spY, spX + spW, spY + spH, 0xC40C1414);
-				graphics.outline(spX, spY, spW, spH, dragging ? 0xFF1DB954 : 0x661DB954);
-				graphics.fill(spX + 1, spY + 1, spX + 3, spY + spH - 1, 0xFF1DB954);
-				graphics.text(font, header, spX + padX + 2, spY + 5, 0xFF1DB954, true);
-				graphics.text(font, raw, spX + padX + 2, spY + 16, 0xFFF1F5F9, true);
-			}
-		}
-
-		// 3. Keystrokes (WASD + SPACE + LMB/RMB) Kartı
-		boolean showKs = HudConfig.showKeystrokes;
-		lastKeysVisible = showKs;
-		if (showKs) {
-			int k = 22;
-			int gap = 3;
-			int ksW = k * 3 + gap * 2;
-			int ksH = k * 2 + gap * 3 + 16 + 14;
-			int kx = (HudConfig.keysX >= 0)
-				? Math.max(2, Math.min(screenW - ksW - 2, HudConfig.keysX))
-				: (screenW - ksW - margin);
-			int ky = (HudConfig.keysY >= 0)
-				? Math.max(2, Math.min(screenH - ksH - 2, HudConfig.keysY))
-				: (screenH - ksH - margin);
-
-			lastKeysX = kx; lastKeysY = ky; lastKeysW = ksW; lastKeysH = ksH;
-
-			drawKey(graphics, font, kx + k + gap, ky, k, k, "W", mc.options.keyUp.isDown(), dragging);
-			drawKey(graphics, font, kx, ky + k + gap, k, k, "A", mc.options.keyLeft.isDown(), dragging);
-			drawKey(graphics, font, kx + k + gap, ky + k + gap, k, k, "S", mc.options.keyDown.isDown(), dragging);
-			drawKey(graphics, font, kx + (k + gap) * 2, ky + k + gap, k, k, "D", mc.options.keyRight.isDown(), dragging);
-
-			int mouseY = ky + (k + gap) * 2;
-			int halfW = (ksW - gap) / 2;
-			drawKey(graphics, font, kx, mouseY, halfW, 16, "LMB", mc.options.keyAttack.isDown(), dragging);
-			drawKey(graphics, font, kx + halfW + gap, mouseY, ksW - halfW - gap, 16, "RMB", mc.options.keyUse.isDown(), dragging);
-
-			int spaceY = mouseY + 16 + gap;
-			drawKey(graphics, font, kx, spaceY, ksW, 14, "───", mc.options.keyJump.isDown(), dragging);
+		if (player == null) return;
+		BOUNDS.clear();
+		for (Module module : Module.values()) {
+			if (!module.element || !module.on) continue;
+			int[] size = measure(module, player, editing);
+			if (size == null) continue;
+			float scale = Draw.crisp(module.scale);
+			int width = Math.round(size[0] * scale), height = Math.round(size[1] * scale);
+			int x = Math.clamp(Math.round(module.anchorX * (g.guiWidth() - width)) + module.dx, 0, Math.max(0, g.guiWidth() - width));
+			int y = Math.clamp(Math.round(module.anchorY * (g.guiHeight() - height)) + module.dy, 0, Math.max(0, g.guiHeight() - height));
+			BOUNDS.put(module, new int[] {x, y, width, height});
+			g.pose().pushMatrix().translate(x, y).scale(scale);
+			Draw.shadow = !module.background;
+			paint(g, module, player, size[0], size[1], editing);
+			Draw.shadow = false;
+			g.pose().popMatrix();
 		}
 	}
 
-	private static void drawKey(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h, String label, boolean down, boolean dragging) {
-		int bg = down ? 0xD8A774FF : 0xA80E0E1A;
-		int border = dragging ? 0xFFF5C969 : (down ? 0xFFF5C969 : 0x558B5CF6);
-		int textCol = down ? 0xFF120C1E : 0xFFE2E8F0;
-		g.fill(x, y, x + w, y + h, bg);
-		g.outline(x, y, w, h, border);
-		int tx = x + (w - font.width(label)) / 2;
-		int ty = y + (h - font.lineHeight) / 2 + 1;
-		g.text(font, label, tx, ty, textCol, !down);
+	private static List<String[]> lines(Module module, LocalPlayer player) {
+		Minecraft mc = Minecraft.getInstance();
+		List<String[]> lines = new ArrayList<>();
+		switch (module) {
+			case FPS -> lines.add(new String[] {String.valueOf(mc.getFps()), "FPS"});
+			case PING -> {
+				int ping = ping(mc, player);
+				lines.add(new String[] {ping < 0 ? "—" : String.valueOf(ping), "ms"});
+			}
+			case COORDS -> lines.add(new String[] {(int) Math.floor(player.getX()) + "  " + (int) Math.floor(player.getY()) + "  "
+					+ (int) Math.floor(player.getZ()), direction(player.getYRot())});
+			case CPS -> {
+				int[] clicks = cps();
+				lines.add(new String[] {clicks[0] + " · " + clicks[1], "CPS"});
+			}
+			case CLOCK -> lines.add(new String[] {LocalTime.now().format(TIME), ""});
+			default -> { }
+		}
+		return lines;
 	}
 
-	private static int readPing(Minecraft mc, LocalPlayer player) {
-		ClientPacketListener conn = mc.getConnection();
-		if (conn == null) return -1;
-		PlayerInfo info = conn.getPlayerInfo(player.getUUID());
-		return info != null ? info.getLatency() : -1;
+	private static int[] measure(Module module, LocalPlayer player, boolean editing) {
+		return switch (module) {
+			case MUSIC -> MediaWatcher.track() != null || editing ? new int[] {150, 40} : null;
+			case ARMOR -> {
+				int count = armor(player).size();
+				if (count == 0) count = editing ? 4 : 0;
+				yield count == 0 ? null : new int[] {50, count * 18 + 6};
+			}
+			case KEYS -> new int[] {64, 80};
+			default -> {
+				String[] line = lines(module, player).get(0);
+				yield new int[] {Draw.width(line[0]) + (line[1].isEmpty() ? 0 : Draw.width(line[1]) + 5) + 11, 15};
+			}
+		};
 	}
 
-	private static String cardinalDirection(float yRot) {
-		float yaw = ((yRot % 360f) + 360f) % 360f;
-		if (yaw >= 337.5f || yaw < 22.5f) return "Güney (Z+)";
-		if (yaw < 67.5f) return "Güneybatı";
-		if (yaw < 112.5f) return "Batı (X-)";
-		if (yaw < 157.5f) return "Kuzeybatı";
-		if (yaw < 202.5f) return "Kuzey (Z-)";
-		if (yaw < 247.5f) return "Kuzeydoğu";
-		if (yaw < 292.5f) return "Doğu (X+)";
-		return "Güneydoğu";
+	private static void paint(GuiGraphicsExtractor g, Module module, LocalPlayer player, int w, int h, boolean editing) {
+		if (module.background && module != Module.KEYS) Draw.rounded(g, 0, 0, w, h, module == Module.MUSIC ? 7 : 5, PANEL);
+		switch (module) {
+			case MUSIC -> music(g, w);
+			case ARMOR -> armorList(g, player, editing);
+			case KEYS -> keys(g, module.background);
+			default -> {
+				String[] line = lines(module, player).get(0);
+				Draw.text(g, line[0], 6, 4, VALUE);
+				if (!line[1].isEmpty()) Draw.text(g, line[1], 11 + Draw.width(line[0]), 4, LABEL);
+			}
+		}
+	}
+
+	private static void music(GuiGraphicsExtractor g, int w) {
+		MediaWatcher.Track track = MediaWatcher.track();
+		// Yeni şarkıda kart içeriği sağdan kayarak gelir.
+		float enter = Math.clamp((System.currentTimeMillis() - MediaWatcher.changedAt()) / 350f, 0f, 1f);
+		enter = 1 - (1 - enter) * (1 - enter) * (1 - enter);
+		if (track != null && MediaWatcher.hasArt()) {
+			g.blit(RenderPipelines.GUI_TEXTURED, MediaWatcher.ART, 5, 5, 0, 0, 30, 30, 96, 96, 96, 96);
+		} else {
+			Draw.rounded(g, 5, 5, 30, 30, 5, 0xFF2A2A36);
+			Draw.icon(g, Icon.NOTE, 11, 11, 18, ACCENT);
+		}
+		String title = track == null ? "Şarkı adı" : track.title();
+		String artist = track == null ? "Sanatçı" : track.artist();
+		int shift = Math.round((1 - enter) * 12);
+		float before = Draw.opacity;
+		Draw.opacity *= .2f + .8f * enter;
+		g.enableScissor(40, 0, w - 4, 40);
+		Draw.text(g, Draw.fit(title, w - 48), 41 + shift, 7, VALUE);
+		Draw.text(g, Draw.fit(artist, w - 48), 41 + shift, 18, LABEL);
+		g.disableScissor();
+		Draw.opacity = before;
+		double duration = track == null ? 1 : track.duration();
+		double part = track == null ? .4 : duration > 0 ? Math.clamp(track.now() / duration, 0, 1) : 0;
+		int bar = w - 48;
+		Draw.rounded(g, 41, 31, bar, 3, 1, 0x40FFFFFF);
+		Draw.rounded(g, 41, 31, Math.max(2, (int) (bar * part)), 3, 1, track == null || track.playing() ? ACCENT : LABEL);
+	}
+
+	private static List<ItemStack> armor(LocalPlayer player) {
+		List<ItemStack> list = new ArrayList<>();
+		for (EquipmentSlot slot : ARMOR) {
+			ItemStack stack = player.getItemBySlot(slot);
+			if (!stack.isEmpty()) list.add(stack);
+		}
+		return list;
+	}
+
+	private static void armorList(GuiGraphicsExtractor g, LocalPlayer player, boolean editing) {
+		List<ItemStack> list = armor(player);
+		if (list.isEmpty() && editing) {
+			for (int i = 0; i < 4; i++) {
+				Draw.icon(g, Icon.SHIELD, 6, 5 + i * 18, 12, LABEL);
+				Draw.text(g, "100", 24, 6 + i * 18, VALUE);
+			}
+			return;
+		}
+		int y = 4;
+		for (ItemStack stack : list) {
+			g.item(stack, 3, y);
+			if (stack.isDamageableItem()) {
+				int left = stack.getMaxDamage() - stack.getDamageValue();
+				float part = left / (float) stack.getMaxDamage();
+				Draw.text(g, String.valueOf(left), 23, y + 3, part > .5f ? 0xFF4ADE80 : part > .2f ? 0xFFFACC15 : 0xFFF87171);
+			}
+			y += 18;
+		}
+	}
+
+	private static void keys(GuiGraphicsExtractor g, boolean background) {
+		var options = Minecraft.getInstance().options;
+		key(g, 22, 0, 20, 20, "W", options.keyUp.isDown(), background);
+		key(g, 0, 22, 20, 20, "A", options.keyLeft.isDown(), background);
+		key(g, 22, 22, 20, 20, "S", options.keyDown.isDown(), background);
+		key(g, 44, 22, 20, 20, "D", options.keyRight.isDown(), background);
+		key(g, 0, 44, 31, 20, "Sol", options.keyAttack.isDown(), background);
+		key(g, 33, 44, 31, 20, "Sağ", options.keyUse.isDown(), background);
+		key(g, 0, 66, 64, 14, "", options.keyJump.isDown(), background);
+		Draw.rounded(g, 20, 72, 24, 2, 1, options.keyJump.isDown() ? 0xFF15151D : VALUE);
+	}
+
+	private static void key(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, boolean down, boolean background) {
+		if (down) Draw.rounded(g, x, y, w, h, 5, 0xF0F5F5F7);
+		else if (background) Draw.rounded(g, x, y, w, h, 5, PANEL);
+		if (!label.isEmpty()) Draw.center(g, label, x + w / 2, y + 5, down ? 0xFF15151D : VALUE);
+	}
+
+	public static void renderCrosshair(GuiGraphicsExtractor g) {
+		if (Minecraft.getInstance().gui.screen() != null) return;
+		crosshair(g, g.guiWidth() / 2, g.guiHeight() / 2, HudConfig.crosshairStyle,
+				HudConfig.CROSSHAIR_COLORS[HudConfig.crosshairColor]);
+	}
+
+	static void crosshair(GuiGraphicsExtractor g, int cx, int cy, int style, int color) {
+		int shadow = 0x90000000;
+		switch (style) {
+			case 0 -> {
+				Draw.rect(g, cx - 2, cy - 2, 4, 4, shadow);
+				Draw.rect(g, cx - 1, cy - 1, 2, 2, color);
+			}
+			case 1 -> {
+				Draw.rect(g, cx - 5, cy, 4, 1, color);
+				Draw.rect(g, cx + 2, cy, 4, 1, color);
+				Draw.rect(g, cx, cy - 5, 1, 4, color);
+				Draw.rect(g, cx, cy + 2, 1, 4, color);
+			}
+			case 2 -> {
+				Draw.rect(g, cx - 2, cy - 4, 5, 1, color);
+				Draw.rect(g, cx - 2, cy + 4, 5, 1, color);
+				Draw.rect(g, cx - 4, cy - 2, 1, 5, color);
+				Draw.rect(g, cx + 4, cy - 2, 1, 5, color);
+				for (int[] d : new int[][] {{-3, -3}, {3, -3}, {-3, 3}, {3, 3}}) Draw.rect(g, cx + d[0], cy + d[1], 1, 1, color);
+				Draw.rect(g, cx, cy, 1, 1, color);
+			}
+			default -> {
+				Draw.rect(g, cx - 3, cy - 3, 7, 1, color);
+				Draw.rect(g, cx - 3, cy + 3, 7, 1, color);
+				Draw.rect(g, cx - 3, cy - 2, 1, 5, color);
+				Draw.rect(g, cx + 3, cy - 2, 1, 5, color);
+			}
+		}
+	}
+
+	private static int ping(Minecraft mc, LocalPlayer player) {
+		ClientPacketListener connection = mc.getConnection();
+		PlayerInfo info = connection == null ? null : connection.getPlayerInfo(player.getUUID());
+		return info == null ? -1 : info.getLatency();
+	}
+
+	private static String direction(float yaw) {
+		String[] names = {"Güney", "Güneybatı", "Batı", "Kuzeybatı", "Kuzey", "Kuzeydoğu", "Doğu", "Güneydoğu"};
+		return names[Math.floorMod(Math.round(yaw / 45f), 8)];
 	}
 }
