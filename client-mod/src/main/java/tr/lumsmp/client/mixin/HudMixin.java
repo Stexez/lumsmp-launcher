@@ -9,12 +9,18 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import tr.lumsmp.client.hud.HudConfig;
+import tr.lumsmp.client.hud.HudMenuKey;
 import tr.lumsmp.client.hud.HudOverlay;
 import tr.lumsmp.client.hud.Module;
 
 /** Oyun içi LumSMP HUD parçalarını ve özel nişangâhı çizer. */
 @Mixin(Hud.class)
 public abstract class HudMixin {
+	@Inject(method = "extractRenderState", at = @At("HEAD"))
+	private void lumsmp$pollMenuKey(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
+		HudMenuKey.poll();
+	}
+
 	@Inject(method = "extractRenderState", at = @At("TAIL"))
 	private void lumsmp$renderHud(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
 		Hud hud = (Hud) (Object) this;
