@@ -12,6 +12,8 @@ const state = {
   suspectMod: null,
   modCat: 'all',
   modQuery: '',
+  cosCat: 'CAPE',
+  cosQuery: '',
   logErrorsOnly: false,
   rawLogs: '',
 };
@@ -52,7 +54,34 @@ const STORE_CATS = {
   key: 'Anahtarlar',
 };
 
+const COS_CATS = {
+  CAPE: 'Pelerinler', WINGS: 'Kanatlar', HAT: 'Şapkalar', JACKET: 'Ceketler',
+  PANTS: 'Pantolonlar', SHOES: 'Ayakkabılar', GLOVES: 'Eldivenler', EFFECT: 'Efektler',
+};
+
+function renderCosmetics() {
+  const items = window.LUMSMP_COSMETICS || [];
+  $('cosCats').innerHTML = Object.entries(COS_CATS)
+    .map(([key, name]) => `<button class="cat-btn ${state.cosCat === key ? 'active' : ''}" data-kind="${key}">${name} <small>${items.filter((i) => i.kind === key).length}</small></button>`)
+    .join('');
+  $('cosCats').querySelectorAll('.cat-btn').forEach((b) => {
+    b.onclick = () => { state.cosCat = b.dataset.kind; renderCosmetics(); };
+  });
+  const q = state.cosQuery.trim().toLocaleLowerCase('tr');
+  const list = items
+    .filter((i) => (q ? i.name.toLocaleLowerCase('tr').includes(q) : i.kind === state.cosCat))
+    .sort((a, b) => b.price - a.price);
+  $('cosGrid').innerHTML = list.length
+    ? list.map((i) => `
+      <figure class="cos-card">
+        <div class="cos-art"><img src="cos/${escapeHtml(i.id)}.webp" alt="" loading="lazy" /></div>
+        <figcaption><span>${escapeHtml(i.name.replace(' Pelerini', ''))}</span><b>${Number(i.price)} ✦</b></figcaption>
+      </figure>`).join('')
+    : '<div class="muted">Bu adla kozmetik yok.</div>';
+}
+
 const STAGE_LABELS = {
+  auth: 'Hesap doğrulanıyor',
   meta: 'Sürüm bilgisi kontrol ediliyor',
   java: 'Java 25 hazırlanıyor',
   libraries: 'Fabric kütüphaneleri indiriliyor',
@@ -93,6 +122,7 @@ function switchTab(tabId) {
   else if (tabId === 'shaders') renderShaders();
   else if (tabId === 'packs') renderPacks();
   else if (tabId === 'logs') refreshLogs();
+  else if (tabId === 'cosmetics') renderCosmetics();
 }
 
 function renderNews(rawText) {
@@ -100,7 +130,7 @@ function renderNews(rawText) {
   const text = (rawText || '').trim();
   if (!text) {
     feed.innerHTML = `
-      <div class="news-item highlight"><strong>LumSMP 26.3</strong> — Oyun içi <strong>Sağ Shift</strong> menüsüyle HUD, Keystrokes, Crosshair, C-Zoom ve Spotify kontrolü aktif.</div>
+      <div class="news-item highlight"><strong>LumSMP 26.3</strong> — Oyunda <strong>Sağ Shift</strong>: sürüklenebilir HUD, nişangâh, yakınlaştırma ve müzik kartı.</div>
       <div class="news-item"><strong>Canlı Mağaza</strong> — Sol menüdeki Mağaza sekmesinden VIP rütbeleri ve Lumin paketlerini inceleyebilirsin.</div>
       <div class="news-item"><strong>Bulut Senkronizasyon</strong> — Ayarlar sekmesinden mod ve HUD konumlarını hesabına yedekleyebilirsin.</div>
     `;
@@ -225,7 +255,7 @@ function render() {
     b.classList.toggle('active', b.dataset.gc === s.perfMode);
   });
   $('setDiscordRpc').checked = s.discordRpc !== false;
-  $('setMinLaunch').checked = s.minimizeOnLaunch;
+  $('setMinLaunch').checked = s.closeOnLaunch !== false;
 
   document.querySelectorAll('#profilePills .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.profile === s.profile);
@@ -518,6 +548,7 @@ async function init() {
   $('presetShader').onclick = () => updateSettings({ mods: PRESETS.shader, profile: 'shader' });
   $('presetReset').onclick = () => updateSettings({ mods: PRESETS.default, profile: 'balanced' });
 
+  $('cosSearch').oninput = (e) => { state.cosQuery = e.target.value; renderCosmetics(); };
   $('modSearch').oninput = (e) => { state.modQuery = e.target.value; renderMods(); };
   $('setRamAuto').onchange = (e) => updateSettings({ ramAuto: e.target.checked });
   $('setRamRange').oninput = (e) => {
@@ -530,7 +561,7 @@ async function init() {
     b.onclick = () => updateSettings({ perfMode: b.dataset.gc });
   });
   $('setDiscordRpc').onchange = (e) => updateSettings({ discordRpc: e.target.checked });
-  $('setMinLaunch').onchange = (e) => updateSettings({ minimizeOnLaunch: e.target.checked });
+  $('setMinLaunch').onchange = (e) => updateSettings({ closeOnLaunch: e.target.checked });
 
   $('btnSetOpenGame').onclick = () => invoke('open_folder', { sub: '' });
   $('btnSetOpenMods').onclick = () => invoke('open_folder', { sub: 'mods' });
@@ -579,7 +610,7 @@ async function init() {
       $('updateStatusText').textContent = `Bulut hatası: ${e}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = '☁ Buluta Kaydet';
+      btn.textContent = 'Buluta Kaydet';
     }
   };
 
@@ -596,7 +627,7 @@ async function init() {
       $('updateStatusText').textContent = `Bulut hatası: ${e}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = '☁ Buluttan Yükle';
+      btn.textContent = 'Buluttan Yükle';
     }
   };
 
@@ -671,15 +702,26 @@ async function init() {
 
   $('btnMsAuth').onclick = async () => {
     showError('');
+    const btn = $('btnMsAuth');
+    btn.disabled = true;
     try {
-      if (state.data?.mcProfile) await invoke('ms_logout');
-      else await invoke('ms_login');
-      state.data = await invoke('bootstrap');
-      render();
+      if (state.data?.mcProfile) {
+        await invoke('ms_logout');
+        state.data.mcProfile = null;
+      } else {
+        btn.textContent = 'Bağlanıyor…';
+        $('msUserVal').textContent = 'Giriş penceresi açılıyor…';
+        // Dönen profil hemen yazılır; ekranın tamamını yeniden sormaya gerek yok.
+        state.data.mcProfile = await invoke('ms_login');
+      }
     } catch (err) {
       showError(String(err));
+    } finally {
+      btn.disabled = false;
+      render();
     }
   };
+  await listen('ms-progress', ({ payload }) => { $('msUserVal').textContent = payload; });
 
   $('btnPlay').onclick = async () => {
     showError('');

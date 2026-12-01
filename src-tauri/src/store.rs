@@ -19,6 +19,11 @@ pub struct Secrets {
     #[serde(default)]
     pub saved_accounts: Vec<SavedAccount>,
     pub ms_refresh_token: Option<String>,
+    /// Son bağlanan Minecraft hesabı: açılışta Microsoft'a tekrar gitmeden gösterilir.
+    #[serde(default)]
+    pub ms_name: Option<String>,
+    #[serde(default)]
+    pub ms_uuid: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,7 +35,9 @@ pub struct Settings {
     pub profile: String,   // "balanced" | "ultra_fps" | "shader"
     pub mods: Vec<String>,
     pub mods_setup: bool,
-    pub minimize_on_launch: bool,
+    /// Oyun açılınca launcher penceresi kapanır (eski "küçült" ayarının yerini aldı, herkeste açık).
+    #[serde(default = "default_true")]
+    pub close_on_launch: bool,
     #[serde(default = "default_true")]
     pub discord_rpc: bool,
 }
@@ -48,7 +55,7 @@ impl Default for Settings {
             profile: "balanced".into(),
             mods,
             mods_setup: false,
-            minimize_on_launch: true,
+            close_on_launch: true,
             discord_rpc: true,
         }
     }

@@ -171,7 +171,7 @@ pub fn backup_user_data(root: &Path) -> Result<(String, usize), String> {
     let dest = safe_join(root, &format!("lumsmp-backups/{folder_name}"))?;
     fs::create_dir_all(&dest).map_err(|e| format!("Yedek klasörü oluşturulamadı: {e}"))?;
     let mut count = 0usize;
-    for rel in ["options.txt", "config/lumsmp-hud.properties"] {
+    for rel in ["options.txt", "config/lumsmp-client.properties"] {
         let src = safe_join(root, rel)?;
         if src.is_file() {
             let dst = dest.join(rel.replace('/', "_"));
@@ -251,8 +251,12 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
         let url = format!(
             "https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc_version}%22%5D"
         );
-        let Ok(resp) = http.get(&url).send().await else { continue; };
-        if !resp.status().is_success() { continue; }
+        let resp = http.get(&url).send().await
+            .map_err(|_| "Seçtiğin modlar Modrinth'ten alınamadı. İnternetini kontrol edip tekrar dene.".to_string())?;
+        if resp.status().as_u16() == 404 { continue; }
+        if !resp.status().is_success() {
+            return Err("Modrinth şu an yanıt vermiyor, birazdan tekrar dene.".into());
+        }
         let Ok(arr) = resp.json::<Vec<Value>>().await else { continue; };
         let Some(ver) = arr.first() else { continue; };
         if let Some(files) = ver.get("files").and_then(|v| v.as_array()) {
@@ -328,10 +332,13 @@ where
     }
 
     // 3. Optional Modrinth mods
-    let optional = resolve_modrinth(&http, selected_slugs, mc_version).await.unwrap_or_default();
+    let optional = resolve_modrinth(&http, selected_slugs, mc_version).await?;
+    // Zorunlu modlarda Fabric API varsa bağımlılık olarak gelen ikinci sürümü kurma.
+    let has_api = wanted.iter().any(|name| name.starts_with("fabric-api-"));
     let opt_filtered: Vec<_> = optional
         .into_iter()
         .filter(|(fname, _, _)| !wanted.contains(&fname.to_lowercase()))
+        .filter(|(fname, _, _)| !(has_api && fname.to_lowercase().starts_with("fabric-api-")))
         .collect();
     for (fname, _, _) in &opt_filtered {
         wanted.insert(fname.to_lowercase());

@@ -493,12 +493,19 @@ pub struct CrashAnalysis {
 
 pub fn analyze_crash(root: &Path, enabled_slugs: &[String]) -> Option<CrashAnalysis> {
     let text = fs::read_to_string(root.join("logs").join("launcher-game.log")).ok()?;
-    let lower = text.to_lowercase();
+    // Yalnız hata satırlarında adı geçen mod şüphelidir; mod listesi her kayıtta bütün adları içerir.
+    let broken: Vec<String> = text
+        .lines()
+        .map(|l| l.to_lowercase())
+        .filter(|l| {
+            l.contains("mixin apply") || l.contains("mixinapplyerror") || l.contains("modresolutionexception")
+                || l.contains("could not execute entrypoint") || l.contains("incompatible mod")
+        })
+        .collect();
     let suspect = enabled_slugs.iter().find(|slug| {
-        let s = slug.to_lowercase();
-        let compact = s.replace('-', "");
-        (lower.contains(&s) || lower.contains(&compact))
-            && (lower.contains("mixin") || lower.contains("exception") || lower.contains("incompatible") || lower.contains("crash"))
+        let name = slug.to_lowercase();
+        let compact = name.replace('-', "");
+        broken.iter().any(|l| l.contains(&name) || l.contains(&compact))
     }).cloned();
 
     if text.contains("OutOfMemoryError") {
@@ -514,7 +521,7 @@ pub fn analyze_crash(root: &Path, enabled_slugs: &[String]) -> Option<CrashAnaly
         };
         return Some(CrashAnalysis { hint, suspect_mod: suspect });
     }
-    if text.contains("GLFW error") || text.contains("OpenGL") {
+    if text.contains("GLFW error") || text.contains("Failed to create window") || text.contains("OpenGL error") {
         return Some(CrashAnalysis {
             hint: "Ekran kartı sürücüsü (OpenGL) hatası. Ekran kartı sürücünü güncellemeyi dene.".into(),
             suspect_mod: None,

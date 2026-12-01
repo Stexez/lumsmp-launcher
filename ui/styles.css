@@ -421,3 +421,62 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outl
 .eyebrow,.acc-kicker,.wordmark{letter-spacing:0}
 .wordmark,.acc-kicker,.acc-user,.page-head h2,.mod-title,.set-title,.set-name,.gold-chip,.green-chip,.gold-txt,.ip-pill small,.rail-avatar{font-weight:600}
 .display-sub{text-shadow:0 2px 0 rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.7)}
+
+/* 2.9: daha az vanilya launcher, daha çok LumSMP — yumuşak yüzeyler, marka rengi, sade yazı. */
+:root { --radius: 14px; }
+.home-backdrop { background: url("dusk.svg") center bottom / cover no-repeat; }
+.home-moon { display: none; }
+.titlebar { background: rgba(14, 13, 24, 0.92); border-bottom: 1px solid var(--border); }
+.rail { background: #0d0c16; }
+.rail-btn, .rail-avatar, .rail-avatar img, .rail-brand img, .rail-btn::after, .rail-avatar::after { border-radius: 12px; }
+.win-btn, .top-link, .btn, .btn.sm, .cat-btn, .search, .field, .file-row, .toast, .alert.error, .alert.ok, .recovery-bar, .gold-chip { border-radius: 10px; }
+.ver-tag, .online-pill, .ip-pill, .green-chip, .switch span, .switch span::before, .theme-swatch i, .online-pill .dot { border-radius: 999px; }
+.mod-card, .surface-box, .gc-opt, .theme-swatch, .modal, .log-box, .modal-head img { border-radius: var(--radius); }
+::-webkit-scrollbar-thumb { border-radius: 999px; }
+.glass-panel { background: rgba(15, 13, 28, 0.74); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 18px 40px rgba(0, 0, 0, 0.35); border-radius: 18px; }
+.eyebrow { font-family: var(--body); font-size: 12px; font-weight: 700; color: #ffd98a; }
+.display-title span { color: var(--gold); }
+.wordmark span { color: var(--gold); }
+.box-label, .acc-user, .page-head h2, .set-title, .modal h3, .btn, .btn.sm, .cat-btn, .seg-btn, .char-nametag { font-family: var(--body); text-shadow: none; }
+.page-head h2 { font-size: 24px; font-weight: 700; }
+.set-title, .modal h3 { font-size: 16px; }
+.acc-user { font-size: 16px; font-weight: 700; }
+.acc-user.sm-val { font-size: 14px; }
+.box-label { font-size: 12.5px; font-weight: 700; }
+.btn { font-size: 12.5px; font-weight: 700; box-shadow: none; }
+.btn.sm { font-size: 11.5px; }
+.btn.ghost { background: rgba(255, 255, 255, 0.09); }
+.btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+.btn.primary { background: var(--gold); color: var(--on-gold); }
+.cat-btn { font-size: 12.5px; font-weight: 600; }
+.cat-btn small { opacity: 0.6; margin-left: 2px; }
+.cat-btn.active { background: var(--gold); color: var(--on-gold); }
+.char-nametag { border-radius: 999px; font-size: 12.5px; font-weight: 700; background: rgba(13, 11, 24, 0.8); }
+.char-ground { width: 150px; height: 18px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 200, 90, 0.55), transparent); box-shadow: none; }
+.play-bar { background: rgba(13, 11, 24, 0.94); border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.play-bar::before { display: none; }
+.seg { background: rgba(255, 255, 255, 0.06); border-radius: 12px; padding: 4px; }
+.seg-btn { font-size: 12px; font-weight: 700; border-radius: 9px; }
+.seg-btn.active { background: rgba(255, 255, 255, 0.12); }
+.prog-track { height: 6px; background: rgba(255, 255, 255, 0.08); box-shadow: none; border-radius: 999px; }
+.prog-fill { background: var(--gold); border-radius: 999px; }
+.play-cta { border-radius: 14px; background: linear-gradient(135deg, #ffd45c, #f5a524); color: #241700; font-family: var(--body); font-size: 19px; font-weight: 800; letter-spacing: 0.14em; text-shadow: none; box-shadow: 0 10px 28px rgba(245, 165, 36, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.55); transition: transform 0.14s, box-shadow 0.14s, filter 0.14s; }
+.play-cta:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 16px 34px rgba(245, 165, 36, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
+.play-cta:disabled { box-shadow: none; }
+.store-card { background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); border-radius: var(--radius); }
+.store-art { border-radius: 10px; }
+.sale { border-radius: 999px; font-family: var(--body); font-size: 11.5px; font-weight: 700; }
+.store-card-kind, .store-card-title, .store-price { font-family: var(--body); }
+.store-card-kind { font-size: 11.5px; font-weight: 600; }
+.store-card-title { font-size: 15px; font-weight: 700; }
+.store-price { font-size: 18px; font-weight: 700; }
+
+/* kozmetik kartları: oyun içi görüntü + ad + fiyat */
+.cos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: max-content; gap: 12px; overflow-y: auto; align-content: start; flex: 1; min-height: 0; padding: 2px 4px 8px 2px; }
+.cos-card { margin: 0; border-radius: var(--radius); overflow: hidden; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; transition: transform 0.16s ease, box-shadow 0.16s ease; }
+.cos-card:hover { transform: translateY(-3px); box-shadow: inset 0 0 0 1px var(--gold), 0 14px 30px rgba(0, 0, 0, 0.45); }
+.cos-art { height: 168px; flex-shrink: 0; display: grid; place-items: center; background: linear-gradient(#a6c4ff, #cfe0ff); overflow: hidden; }
+.cos-art img { width: 100%; height: 100%; object-fit: cover; image-rendering: auto; }
+.cos-card figcaption { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; font-size: 12px; }
+.cos-card figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cos-card figcaption b { color: var(--gold); white-space: nowrap; font-size: 11.5px; }

@@ -260,6 +260,10 @@ async fn check_inner(app: &AppHandle, manual: bool) -> Result<UpdateEvent, Strin
         Some(format!("v{} kuruluyor, launcher yeniden başlatılıyor…", remote_ver)),
     );
 
+    // Oyun açıkken kurulum yapılmaz: launcher kapanırsa oyuncunun giriş bileti yenilenmez.
+    while crate::is_playing(app) {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
     tokio::time::sleep(Duration::from_millis(1200)).await;
 
     #[cfg(windows)]

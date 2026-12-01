@@ -75,6 +75,43 @@ fn bundled_jars(app: &AppHandle) -> Vec<PathBuf> {
     out
 }
 
+pub(crate) fn is_playing(app: &AppHandle) -> bool {
+    app.try_state::<AppState>().map(|s| *s.playing.lock().unwrap()).unwrap_or(false)
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn remember_ms(res: &microsoft::MsLoginResult) {
+    let mut sec = read_secrets();
+    sec.ms_refresh_token = Some(res.refresh_token.clone());
+    sec.ms_name = Some(res.minecraft.name.clone());
+    sec.ms_uuid = Some(res.minecraft.uuid.clone());
+    let _ = write_secrets(&sec);
+}
+
+/// Bağlı Microsoft hesabı için geçerli oturum; gerekiyorsa yeniler. Hesap bağlı değilse None.
+async fn minecraft_session(state: &AppState) -> Result<Option<MinecraftAuth>, String> {
+    let Some(token) = read_secrets().ms_refresh_token.filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let cached = state.mc_auth.lock().unwrap().clone();
+    if let Some(auth) = cached.filter(|a| !microsoft::expired(a)) {
+        return Ok(Some(auth));
+    }
+    let res = microsoft::refresh(&state.cfg, &token)
+        .await
+        .map_err(|e| format!("Microsoft oturumu yenilenemedi: {e}"))?;
+    remember_ms(&res);
+    *state.mc_auth.lock().unwrap() = Some(res.minecraft.clone());
+    Ok(Some(res.minecraft))
+}
+
 #[tauri::command]
 async fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
     let secrets = read_secrets();
@@ -83,10 +120,12 @@ async fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
     let mut announcement = None;
     let site_user = match secrets.site_token.as_deref() {
         Some(tok) if !tok.is_empty() => {
-            if let Ok(m) = client.manifest(tok).await {
+            // İki istek birlikte gider: açılış tek istek kadar sürer.
+            let (manifest, me) = tokio::join!(client.manifest(tok), client.me(tok));
+            if let Ok(m) = manifest {
                 announcement = m.announcement.filter(|s| !s.trim().is_empty());
             }
-            match client.me(tok).await {
+            match me {
                 Ok(me) => {
                     if let Some(u) = me.get("username").and_then(|v| v.as_str()) {
                         if secrets.site_user.as_deref() != Some(u) {
@@ -109,18 +148,16 @@ async fn bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
     if announcement.is_none() {
         announcement = client.public_news().await;
     }
-    let mut mc_profile = None;
-    if let Some(ref rt) = secrets.ms_refresh_token {
-        if !rt.is_empty() {
-            if let Ok(res) = microsoft::refresh(&state.cfg, rt).await {
-                let mut next = secrets.clone();
-                next.ms_refresh_token = Some(res.refresh_token);
-                let _ = write_secrets(&next);
-                mc_profile = Some(json!({ "name": res.minecraft.name, "uuid": res.minecraft.uuid }));
-                *state.mc_auth.lock().unwrap() = Some(res.minecraft);
-            }
-        }
-    }
+    // Kayıtlı Microsoft hesabı beklemeden gösterilir; oturum "Oyna"ya basınca yenilenir.
+    let mc_profile = match (&secrets.ms_refresh_token, &secrets.ms_name, &secrets.ms_uuid) {
+        (Some(rt), Some(name), Some(uuid)) if !rt.is_empty() => Some(json!({ "name": name, "uuid": uuid })),
+        (Some(rt), _, _) if !rt.is_empty() => minecraft_session(&state)
+            .await
+            .ok()
+            .flatten()
+            .map(|a| json!({ "name": a.name, "uuid": a.uuid })),
+        _ => None,
+    };
     let playing = *state.playing.lock().unwrap();
     state.rpc.set_status(
         settings.discord_rpc,
@@ -222,9 +259,7 @@ async fn site_logout(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 async fn ms_login(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
     let res = microsoft::login(&app, &state.cfg).await?;
-    let mut sec = read_secrets();
-    sec.ms_refresh_token = Some(res.refresh_token);
-    write_secrets(&sec)?;
+    remember_ms(&res);
     let profile = json!({ "name": res.minecraft.name, "uuid": res.minecraft.uuid });
     *state.mc_auth.lock().unwrap() = Some(res.minecraft);
     Ok(profile)
@@ -234,6 +269,8 @@ async fn ms_login(app: AppHandle, state: State<'_, AppState>) -> Result<Value, S
 async fn ms_logout(state: State<'_, AppState>) -> Result<(), String> {
     let mut sec = read_secrets();
     sec.ms_refresh_token = None;
+    sec.ms_name = None;
+    sec.ms_uuid = None;
     write_secrets(&sec)?;
     *state.mc_auth.lock().unwrap() = None;
     Ok(())
@@ -344,7 +381,7 @@ async fn cloud_backup_settings(state: State<'_, AppState>) -> Result<Value, Stri
     let secrets = read_secrets();
     let token = secrets.site_token.ok_or("Bulut senkronizasyonu için önce site hesabınla giriş yap.")?;
     let settings = read_settings();
-    let hud_path = store::game_dir().join("config").join("lumsmp-hud.properties");
+    let hud_path = store::game_dir().join("config").join("lumsmp-client.properties");
     let hud_props = std::fs::read_to_string(&hud_path).unwrap_or_default();
     let payload = json!({
         "settings": settings,
@@ -370,7 +407,7 @@ async fn cloud_restore_settings(state: State<'_, AppState>) -> Result<Value, Str
     }
     if let Some(hud) = payload.get("hudProps").and_then(|v| v.as_str()) {
         if !hud.is_empty() {
-            let hud_path = store::game_dir().join("config").join("lumsmp-hud.properties");
+            let hud_path = store::game_dir().join("config").join("lumsmp-client.properties");
             if let Some(p) = hud_path.parent() {
                 let _ = std::fs::create_dir_all(p);
             }
@@ -429,7 +466,8 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<Value
                 .to_string(),
         };
 
-        let mc_auth = match state.mc_auth.lock().unwrap().clone() {
+        let _ = app.emit("launch-progress", json!({ "stage": "auth", "done": 0, "total": 1 }));
+        let mc_auth = match minecraft_session(&state).await? {
             Some(ms) => {
                 if !ms.name.eq_ignore_ascii_case(&site_username) {
                     return Err(format!(
@@ -497,12 +535,6 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<Value
             "lumcraft.com.tr",
         );
 
-        if settings.minimize_on_launch {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.minimize();
-            }
-        }
-
         let app_exit = app.clone();
         let root_exit = root.clone();
         let rpc_enabled = settings.discord_rpc;
@@ -522,6 +554,29 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<Value
                 }
             }
         });
+        if settings.close_on_launch {
+            // Oyun penceresi görünene kadar bekle, sonra launcher'ı ortadan kaldır. Süreç arkada kalır:
+            // sunucunun giriş bileti her dakika yenilenmeli.
+            let app_hide = app.clone();
+            let log_path = root.join("logs").join("launcher-game.log");
+            let alive = std::sync::Arc::clone(&running_flag);
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..90 {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    if !alive.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    if std::fs::read_to_string(&log_path).map(|t| t.contains("Sound engine started")).unwrap_or(false) {
+                        break;
+                    }
+                }
+                if alive.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(w) = app_hide.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                }
+            });
+        }
         let enabled_slugs = settings.mods.clone();
         std::thread::spawn(move || {
             let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
@@ -531,10 +586,16 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<Value
                 *st.playing.lock().unwrap() = false;
                 st.rpc.set_status(rpc_enabled, "LumSMP Launcher", "Oyuna hazırlanıyor");
             }
-            if let Some(w) = app_exit.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
+            let hidden = app_exit
+                .get_webview_window("main")
+                .map(|w| !w.is_visible().unwrap_or(true))
+                .unwrap_or(false);
+            // Oyun sorunsuz kapandıysa görünmeyen launcher da kapanır; hata varsa geri gelir.
+            if hidden && code == 0 {
+                app_exit.exit(0);
+                return;
             }
+            show_main(&app_exit);
             let _ = app_exit.emit(
                 "game-exit",
                 json!({
@@ -563,6 +624,8 @@ async fn check_for_updates(app: AppHandle) -> Result<updater::UpdateEvent, Strin
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Oyun açıkken launcher'a tekrar tıklanırsa yeni kopya yerine var olan pencere gelir.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -575,6 +638,20 @@ pub fn run() {
                 rpc: RpcManager::new(),
             });
             updater::start_background_check(app.handle().clone());
+            if let Some(window) = app.get_webview_window("main") {
+                let handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    // Oyun açıkken "kapat" yalnız gizler: kapanırsa giriş bileti yenilenmez.
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if is_playing(&handle) {
+                            api.prevent_close();
+                            if let Some(w) = handle.get_webview_window("main") {
+                                let _ = w.hide();
+                            }
+                        }
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

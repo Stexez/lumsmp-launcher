@@ -21,6 +21,9 @@
         <button class="rail-btn" data-tab="store" data-tip="Mağaza">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
         </button>
+        <button class="rail-btn" data-tab="cosmetics" data-tip="Kozmetikler">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10l2 5-2.5 13L12 18l-4.5 3L5 8z"/><path d="M9 3a3 3 0 0 0 6 0"/></svg>
+        </button>
         <button class="rail-btn" data-tab="mods" data-tip="Modlar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
         </button>
@@ -179,6 +182,19 @@
           <div class="store-grid" id="storeGrid"><div class="muted">Ürünler yükleniyor…</div></div>
         </section>
 
+        <!-- COSMETICS TAB -->
+        <section class="view page-view" id="tab-cosmetics">
+          <div class="page-head">
+            <div>
+              <h2>Kozmetikler</h2>
+              <p class="muted">Oyunda telefonu aç (F7) → Kozmetik: Lumin ile al, tak. Görüntüler oyun içinden.</p>
+            </div>
+            <input class="search" id="cosSearch" type="text" placeholder="Kozmetik ara…" />
+          </div>
+          <div class="filter-bar" id="cosCats"></div>
+          <div class="cos-grid" id="cosGrid"></div>
+        </section>
+
         <!-- MODS TAB -->
         <section class="view page-view" id="tab-mods">
           <div class="page-head">
@@ -310,16 +326,16 @@
               <div class="hairline"></div>
               <div class="set-row">
                 <div>
-                  <div class="set-name">Oyun Açılınca Küçült</div>
-                  <div class="muted">Minecraft başladığında launcher arka plana alınır.</div>
+                  <div class="set-name">Oyun açılınca launcher kapansın</div>
+                  <div class="muted">Minecraft görününce pencere kaybolur; oyun kapanınca launcher da kapanır.</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="setMinLaunch" /><span></span></label>
               </div>
               <div class="hairline"></div>
               <div class="set-row">
                 <div>
-                  <div class="set-name">Oyun İçi HUD, Crosshair &amp; Spotify</div>
-                  <div class="muted">Oyun içinde <strong>Sağ Shift</strong> menüsü ve <strong>C</strong> Zoom aktif.</div>
+                  <div class="set-name">Oyun içi HUD, nişangâh ve müzik kartı</div>
+                  <div class="muted">Oyunda <strong>Sağ Shift</strong> menüsü, <strong>C</strong> ile yakınlaştırma.</div>
                 </div>
                 <span class="green-chip">Sağ Shift</span>
               </div>
@@ -390,6 +406,7 @@
   </div>
 
   <div class="toast" id="toast" hidden></div>
+  <script src="cosmetics.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

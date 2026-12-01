@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -252,11 +252,18 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
     })
 }
 
+/// Minecraft erişim anahtarının süresi doldu mu?
+pub fn expired(auth: &MinecraftAuth) -> bool {
+    auth.expires_at <= now_ms()
+}
+
 pub async fn login(app: &AppHandle, cfg: &AppConfig) -> Result<MsLoginResult, String> {
     if !cfg.ms_configured() {
         return Err("Microsoft girişi henüz yapılandırılmadı (launcher.config.json → microsoftClientId).".into());
     }
     let (code, verifier) = interactive_code(app, cfg).await?;
+    // Pencere kapandıktan sonraki doğrulamalar birkaç saniye sürer; arayüz bunu gösterir.
+    let _ = app.emit("ms-progress", "Hesap doğrulanıyor…");
     let http = http_client()?;
     let resp = http
         .post(TOKEN)
