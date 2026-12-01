@@ -1,6 +1,6 @@
 [package]
 name = "lumsmp-launcher"
-version = "2.9.3"
+version = "2.9.4"
 description = "LumSMP Resmi Launcher (Rust + Tauri v2)"
 authors = ["LumCraft"]
 edition = "2021"

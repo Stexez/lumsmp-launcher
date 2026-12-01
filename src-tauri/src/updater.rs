@@ -8,6 +8,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 const RELEASES_API: &str = "https://api.github.com/repos/Stexez/lumsmp-launcher/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/Stexez/lumsmp-launcher/releases/latest";
+const RELEASE_DOWNLOADS: &str = "https://github.com/Stexez/lumsmp-launcher/releases/download";
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,6 +85,48 @@ pub async fn run_check(app: &AppHandle, manual: bool) -> Result<UpdateEvent, Str
     result
 }
 
+/// "v2.9.3" gibi sürüm etiketi; indirme adresine olduğu gibi girdiği için başka karakter kabul edilmez.
+fn valid_release_tag(tag: &str) -> bool {
+    parse_semver(tag).is_some() && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+async fn fetch_release_api(client: &reqwest::Client) -> Option<GhRelease> {
+    let resp = client.get(RELEASES_API).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json().await.ok()
+}
+
+/// "releases/latest" adresi son sürümün sayfasına yönlendirir; etiket oradan okunur, dosyalar sabit indirme
+/// adresindedir. İkisi de API sınırına girmez.
+async fn fetch_release_without_api(current_ver: &str) -> Option<GhRelease> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("LumSMP-Launcher/{}", current_ver))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let resp = client.get(RELEASES_PAGE).send().await.ok()?;
+    let location = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+    let tag = location.trim_end_matches('/').rsplit('/').next()?.to_string();
+    // Etiket yalnızca "v2.9.3" gibi olmalı; indirme adresine olduğu gibi girer.
+    if !valid_release_tag(&tag) {
+        return None;
+    }
+    let asset = |name: &str| GhAsset {
+        name: name.to_string(),
+        browser_download_url: format!("{RELEASE_DOWNLOADS}/{tag}/{name}"),
+        size: 0,
+    };
+    Some(GhRelease {
+        tag_name: tag.clone(),
+        prerelease: false,
+        draft: false,
+        assets: vec![asset("LumSMP-Launcher-Setup.exe"), asset("sha256.txt")],
+    })
+}
+
 async fn check_inner(app: &AppHandle, manual: bool) -> Result<UpdateEvent, String> {
     let current_ver = env!("CARGO_PKG_VERSION");
     let current_tuple = parse_semver(current_ver).unwrap_or((2, 0, 0));
@@ -97,31 +141,18 @@ async fn check_inner(app: &AppHandle, manual: bool) -> Result<UpdateEvent, Strin
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = match client.get(RELEASES_API).send().await {
-        Ok(r) if r.status().is_success() => r,
-        Ok(r) => {
-            let msg = format!("Güncelleme sunucusu yanıt vermedi (HTTP {}).", r.status().as_u16());
-            emit_state(app, "ready", None, None, if manual { Some(msg.clone()) } else { None });
-            return Ok(UpdateEvent { state: "ready".into(), version: None, percent: None, message: Some(msg) });
-        }
-        Err(_) => {
-            let msg = "Güncelleme kontrol edilemedi (internet bağlantısı yok).".to_string();
-            emit_state(app, "ready", None, None, if manual { Some(msg.clone()) } else { None });
-            return Ok(UpdateEvent { state: "ready".into(), version: None, percent: None, message: Some(msg) });
-        }
-    };
-
-    let release: GhRelease = match resp.json().await {
-        Ok(rel) => rel,
-        Err(_) => {
-            emit_state(app, "ready", None, None, None);
-            return Ok(UpdateEvent {
-                state: "ready".into(),
-                version: None,
-                percent: None,
-                message: Some("Güncelleme bilgisi okunamadı.".into()),
-            });
-        }
+    // GitHub'ın API'si IP başına saatte 60 istekle sınırlı; ev/okul ağlarında birçok oyuncu aynı IP'yi paylaşır.
+    // API yanıt vermezse (403/429/ağ hatası) API'siz yoldan, "latest" sayfasının yönlendirmesinden öğrenilir.
+    let release: GhRelease = match fetch_release_api(&client).await {
+        Some(rel) => rel,
+        None => match fetch_release_without_api(current_ver).await {
+            Some(rel) => rel,
+            None => {
+                let msg = "Güncelleme sunucusuna şu an ulaşılamadı. Biraz sonra tekrar dene.".to_string();
+                emit_state(app, "ready", None, None, if manual { Some(msg.clone()) } else { None });
+                return Ok(UpdateEvent { state: "ready".into(), version: None, percent: None, message: Some(msg) });
+            }
+        },
     };
 
     if release.draft || release.prerelease {
@@ -313,4 +344,19 @@ async fn check_inner(app: &AppHandle, manual: bool) -> Result<UpdateEvent, Strin
         percent: Some(100),
         message: Some("Kurulum başlatıldı.".into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_tags_are_plain_versions() {
+        assert!(valid_release_tag("v2.9.3"));
+        assert!(valid_release_tag("2.10.0"));
+        assert!(!valid_release_tag("latest"));
+        assert!(!valid_release_tag("v2.9.3/../../evil"));
+        assert!(!valid_release_tag("v2.9.3?x=1"));
+        assert!(!valid_release_tag(""));
+    }
 }
