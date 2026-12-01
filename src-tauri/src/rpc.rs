@@ -49,6 +49,8 @@ impl RpcManager {
                         let payload = activity::Activity::new()
                             .details(&cmd.details)
                             .state(&cmd.state)
+                            // Discord bağlantıdan görsel alabiliyor: uygulama simgesini değiştirmeye gerek yok.
+                            .assets(activity::Assets::new().large_image("https://lumcraft.com.tr/rpc-logo.png").large_text("LumSMP"))
                             .timestamps(activity::Timestamps::new().start(start_epoch))
                             .buttons(vec![activity::Button::new("LumSMP Site", "https://lumcraft.com.tr")]);
                         if c.set_activity(payload).is_err() {
