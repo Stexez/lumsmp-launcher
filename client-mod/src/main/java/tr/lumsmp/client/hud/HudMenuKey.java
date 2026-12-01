@@ -10,7 +10,8 @@ import net.minecraft.client.Minecraft;
  * İkisi aynı basışı iki kez saymasın diye kısa bir bekleme süresi ortaktır.
  */
 public final class HudMenuKey {
-	public static final int RIGHT_SHIFT = 344;
+	/** SDL tarama kodu (229); eski GLFW kodu 344 Minecraft 26.x'te hiçbir tuşla eşleşmez. */
+	public static final int RIGHT_SHIFT = InputConstants.KEY_RSHIFT;
 	private static final long COOLDOWN_MS = 250;
 	private static long lastToggle;
 	private static boolean wasDown;
