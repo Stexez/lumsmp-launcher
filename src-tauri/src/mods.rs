@@ -238,10 +238,12 @@ pub fn catalog() -> Vec<CatalogMod> {
     ]
 }
 
-async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> Result<Vec<(String, String, u64)>, String> {
+/// Çözülen mod listesi + `incomplete`: bir mod geçici bir hatayla çözülemediyse true (listeye güvenilmemeli).
+async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> Result<(Vec<(String, String, u64)>, bool), String> {
     if slugs.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
+    let mut incomplete = false;
     let mut resolved: HashMap<String, (String, String, u64)> = HashMap::new();
     let mut queue: Vec<String> = slugs.to_vec();
     let mut visited: HashSet<String> = HashSet::new();
@@ -253,11 +255,12 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
         );
         let resp = http.get(&url).send().await
             .map_err(|_| "Seçtiğin modlar Modrinth'ten alınamadı. İnternetini kontrol edip tekrar dene.".to_string())?;
-        if resp.status().as_u16() == 404 { continue; }
+        // Tek bir modun bulunamaması (404/410) ya da geçici hatası (429/5xx) diğerlerini ve oyuna girişi engellemez.
         if !resp.status().is_success() {
-            return Err("Modrinth şu an yanıt vermiyor, birazdan tekrar dene.".into());
+            if !matches!(resp.status().as_u16(), 404 | 410) { incomplete = true; }
+            continue;
         }
-        let Ok(arr) = resp.json::<Vec<Value>>().await else { continue; };
+        let Ok(arr) = resp.json::<Vec<Value>>().await else { incomplete = true; continue; };
         let Some(ver) = arr.first() else { continue; };
         if let Some(files) = ver.get("files").and_then(|v| v.as_array()) {
             let primary = files.iter().find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true)).or_else(|| files.first());
@@ -280,7 +283,16 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
             }
         }
     }
-    Ok(resolved.into_values().collect())
+    Ok((resolved.into_values().collect(), incomplete))
+}
+
+/// Atlanan seçmeli modları günlüğe yazar (logs/launcher-mods.log); oyuna girişi engellemez.
+fn note_skipped(root: &Path, skipped: &[String]) {
+    if skipped.is_empty() { return; }
+    let dir = root.join("logs");
+    let _ = fs::create_dir_all(&dir);
+    let text = skipped.iter().map(|s| format!("atlandi: {s}\n")).collect::<String>();
+    let _ = fs::write(dir.join("launcher-mods.log"), text);
 }
 
 pub async fn sync_mods<F>(
@@ -331,8 +343,18 @@ where
         }
     }
 
-    // 3. Optional Modrinth mods
-    let optional = resolve_modrinth(&http, selected_slugs, mc_version).await?;
+    // 3. Optional Modrinth mods. Bunlar isteğe bağlıdır: Modrinth'e ulaşılamasa da oyun açılmalı,
+    // mevcut modlar olduğu gibi kalmalı.
+    let mut skipped: Vec<String> = Vec::new();
+    let (optional, incomplete) = match resolve_modrinth(&http, selected_slugs, mc_version).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            skipped.push(e);
+            note_skipped(root, &skipped);
+            progress("mods", 1, 1);
+            return Ok((required.len() + bundled_jars.len(), 0));
+        }
+    };
     // Zorunlu modlarda Fabric API varsa bağımlılık olarak gelen ikinci sürümü kurma.
     let has_api = wanted.iter().any(|name| name.starts_with("fabric-api-"));
     let opt_filtered: Vec<_> = optional
@@ -344,8 +366,10 @@ where
         wanted.insert(fname.to_lowercase());
     }
 
-    // 4. Clean unauthorized / removed mods from <game>/mods
-    if let Ok(entries) = fs::read_dir(&mods_dir) {
+    // 4. Clean unauthorized / removed mods from <game>/mods. Modrinth listesi eksikse (geçici hata)
+    // temizlik yapılmaz: yoksa kullanıcının seçtiği ama bu sefer çözülemeyen modlar silinirdi.
+    if incomplete { skipped.push("Modrinth listesi eksik, mod klasörü temizlenmedi".into()); }
+    if let (false, Ok(entries)) = (incomplete, fs::read_dir(&mods_dir)) {
         for entry in entries.flatten() {
             let fname = entry.file_name().to_string_lossy().to_lowercase();
             if !entry.path().is_file() || !wanted.contains(&fname) {
@@ -379,8 +403,11 @@ where
         })
         .buffer_unordered(6);
     while let Some(res) = s.next().await {
-        res?;
+        if let Err(e) = res {
+            skipped.push(e);   // bir seçmeli mod inmediyse oyun yine de açılır
+        }
     }
+    note_skipped(root, &skipped);
     progress("mods", 1, 1);
     Ok((required.len() + bundled_jars.len(), opt_count))
 }
