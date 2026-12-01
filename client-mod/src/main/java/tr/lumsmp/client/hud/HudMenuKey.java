@@ -17,23 +17,38 @@ public final class HudMenuKey {
 
 	private HudMenuKey() {}
 
+	/** Sağ Shift olayı keyPress'e ulaştı (dünya yokken bile günlüğe yazılır). */
+	public static void sawKey(boolean worldLoaded) {
+		note("keyPress'e Sağ Shift ulaştı, dünya " + (worldLoaded ? "var" : "yok"));
+	}
+
 	/** Tuş basıldı olayı (keyPress başı). */
 	public static void pressed() {
+		note("keyPress olayı geldi");
 		toggle();
 	}
 
 	/** Her karede çağrılır: tuş olay kaçırılsa bile basışı yakalar. */
 	public static void poll() {
 		boolean down = InputConstants.isKeyDown(RIGHT_SHIFT);
-		if (down && !wasDown) toggle();
+		if (down && !wasDown) {
+			note("kare yoklaması: tuş basılı");
+			toggle();
+		}
 		wasDown = down;
 	}
 
 	private static void toggle() {
 		long now = System.currentTimeMillis();
-		if (now - lastToggle < COOLDOWN_MS) return;
+		if (now - lastToggle < COOLDOWN_MS) {
+			note("atlandı: bekleme süresi");
+			return;
+		}
 		Minecraft mc = Minecraft.getInstance();
-		if (mc.level == null) return;
+		if (mc.level == null) {
+			note("atlandı: dünya yok");
+			return;
+		}
 		if (mc.gui.screen() == null) {
 			lastToggle = now;
 			ZoomController.setZooming(false);
@@ -41,6 +56,15 @@ public final class HudMenuKey {
 		} else if (mc.gui.screen() instanceof HudConfigScreen) {
 			lastToggle = now;
 			mc.gui.setScreen(null);
+		} else {
+			note("atlandı: başka ekran açık: " + mc.gui.screen().getClass().getName());
 		}
+	}
+
+	/** Sağ Shift sorunlarını oyun günlüğünden okuyabilmek için; yalnızca ilk 40 kayıt yazılır. */
+	private static int logged;
+
+	private static void note(String text) {
+		if (logged++ < 40) tr.lumsmp.client.LumsmpClient.LOG.info("[SağShift] {}", text);
 	}
 }

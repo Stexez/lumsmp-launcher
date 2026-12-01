@@ -23,9 +23,10 @@ public abstract class KeyboardHandlerMixin {
 	private void lumsmp$onKeyPress(long window, int action, KeyEvent event, CallbackInfo ci) {
 		if (event == null) return;
 		Minecraft mc = Minecraft.getInstance();
+		int key = event.key();
+		if (key == GLFW_KEY_RIGHT_SHIFT && action == GLFW_PRESS) HudMenuKey.sawKey(mc.level != null);
 		if (mc.level == null) return;
 
-		int key = event.key();
 		if (key == GLFW_KEY_C) {
 			if (action == GLFW_PRESS && mc.gui.screen() == null) {
 				ZoomController.setZooming(true);
