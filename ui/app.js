@@ -130,9 +130,9 @@ function renderNews(rawText) {
   const text = (rawText || '').trim();
   if (!text) {
     feed.innerHTML = `
-      <div class="news-item highlight"><strong>LumSMP 26.3</strong> — Oyunda <strong>Sağ Shift</strong>: sürüklenebilir HUD, nişangâh, yakınlaştırma ve müzik kartı.</div>
+      <div class="news-item highlight"><strong>LumSMP 26.3</strong> — Açık beta: yeni doğuş noktası, kasalar, telefon ve kozmetikler.</div>
       <div class="news-item"><strong>Canlı Mağaza</strong> — Sol menüdeki Mağaza sekmesinden VIP rütbeleri ve Lumin paketlerini inceleyebilirsin.</div>
-      <div class="news-item"><strong>Bulut Senkronizasyon</strong> — Ayarlar sekmesinden mod ve HUD konumlarını hesabına yedekleyebilirsin.</div>
+      <div class="news-item"><strong>Bulut Senkronizasyon</strong> — Ayarlar sekmesinden mod ayarlarını hesabına yedekleyebilirsin.</div>
     `;
     return;
   }
@@ -267,6 +267,34 @@ function render() {
   renderMods();
 }
 
+/** Uyumsuz modlar için kısa uyarı satırı (mod ekranının üstünde). */
+function modNotice(text) {
+  let el = $('modNotice');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'modNotice';
+    el.className = 'mod-notice';
+    $('modGrid').insertAdjacentElement('beforebegin', el);
+  }
+  el.textContent = text || '';
+  el.hidden = !text;
+}
+
+function modName(slug) {
+  return state.catalog.find((x) => x.slug === slug)?.name || slug;
+}
+
+/** Seçili modlar arasında uyumsuz çift varsa, listede önce gelen kalır; sonrakiler kapatılır. */
+function dropConflictingMods(order, conflicts) {
+  const kept = [];
+  const dropped = [];
+  for (const slug of order) {
+    const by = kept.find((k) => (conflicts[slug] || []).includes(k));
+    if (by) dropped.push({ slug, by }); else kept.push(slug);
+  }
+  return { kept, dropped };
+}
+
 function renderMods() {
   const cats = Object.keys(CAT_LABELS);
   $('modCats').innerHTML = cats
@@ -276,7 +304,15 @@ function renderMods() {
     b.onclick = () => { state.modCat = b.dataset.cat; renderMods(); };
   });
 
-  const selected = new Set(state.data?.settings?.mods || []);
+  const conflicts = state.conflicts || {};
+  const { kept, dropped } = dropConflictingMods(state.data?.settings?.mods || [], conflicts);
+  if (dropped.length && !state.fixingConflicts) {
+    // Eski bir ayarda birlikte çalışmayan iki mod açık kalmış: ikincisini kapat ve nedenini göster.
+    state.fixingConflicts = true;
+    modNotice(dropped.map((d) => `${modName(d.slug)}, ${modName(d.by)} ile uyumsuz olduğu için kapatıldı.`).join(' '));
+    updateSettings({ mods: kept }).finally(() => { state.fixingConflicts = false; });
+  }
+  const selected = new Set(kept);
   const q = state.modQuery.trim().toLowerCase();
   const list = state.catalog.filter((m) => {
     if (state.modCat !== 'all' && m.category !== state.modCat) return false;
@@ -284,30 +320,40 @@ function renderMods() {
     return true;
   });
 
-  $('modGrid').innerHTML = list.map((m) => `
-    <div class="mod-card">
+  const blockersOf = (slug) => (conflicts[slug] || []).filter((s) => selected.has(s));
+  $('modGrid').innerHTML = list.map((m) => {
+    const blockers = selected.has(m.slug) ? [] : blockersOf(m.slug);
+    const locked = blockers.length > 0;
+    return `
+    <div class="mod-card ${locked ? 'mod-locked' : ''}">
       <div>
         <div class="mod-title">${escapeHtml(m.name)}</div>
         <div class="mod-desc">${escapeHtml(m.desc)}</div>
+        ${locked ? `<div class="mod-warn">${escapeHtml(blockers.map(modName).join(', '))} ile uyumsuz. Açmak için önce onu kapat.</div>` : ''}
       </div>
-      <label class="switch">
-        <input type="checkbox" data-slug="${escapeHtml(m.slug)}" ${selected.has(m.slug) ? 'checked' : ''} />
+      <label class="switch" ${locked ? `title="${escapeHtml(blockers.map(modName).join(', '))} ile uyumsuz"` : ''}>
+        <input type="checkbox" data-slug="${escapeHtml(m.slug)}" ${selected.has(m.slug) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
         <span></span>
       </label>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 
   $('modGrid').querySelectorAll('input[data-slug]').forEach((inp) => {
     inp.onchange = async () => {
       const slug = inp.dataset.slug;
       const cur = new Set(state.data.settings.mods);
       if (inp.checked) {
+        const blockers = ((state.conflicts || {})[slug] || []).filter((s) => cur.has(s));
+        if (blockers.length) {
+          inp.checked = false;
+          modNotice(`${modName(slug)} açılamaz: ${blockers.map(modName).join(', ')} ile uyumsuz. Önce onu kapat.`);
+          return;
+        }
         cur.add(slug);
-        const modDef = state.catalog.find((x) => x.slug === slug);
-        (modDef?.conflicts || []).forEach((c) => cur.delete(c));
       } else {
         cur.delete(slug);
       }
+      modNotice('');
       await updateSettings({ mods: [...cur] });
     };
   });
@@ -605,7 +651,7 @@ async function init() {
     btn.textContent = 'Kaydediliyor…';
     try {
       await invoke('cloud_backup_settings');
-      $('updateStatusText').textContent = '✓ Mod, RAM ve oyun içi HUD ayarların buluta kaydedildi!';
+      $('updateStatusText').textContent = '✓ Mod ve RAM ayarların buluta kaydedildi!';
     } catch (e) {
       $('updateStatusText').textContent = `Bulut hatası: ${e}`;
     } finally {
@@ -622,7 +668,7 @@ async function init() {
       const res = await invoke('cloud_restore_settings');
       if (res && res.settings) state.data.settings = res.settings;
       render();
-      $('updateStatusText').textContent = '✓ Buluttaki mod ve HUD ayarların başarıyla geri yüklendi!';
+      $('updateStatusText').textContent = '✓ Buluttaki mod ayarların başarıyla geri yüklendi!';
     } catch (e) {
       $('updateStatusText').textContent = `Bulut hatası: ${e}`;
     } finally {
@@ -801,7 +847,12 @@ async function init() {
   state.shaderCatalog = await invoke('get_shader_catalog');
   state.packCatalog = await invoke('get_resourcepack_catalog');
   state.data = await invoke('bootstrap');
+  state.conflicts = {};
   render();
+  // Uyumsuz mod çiftleri Modrinth'ten öğrenilir (24 saat önbellekli); gelince ekran yeniden çizilir.
+  invoke('get_mod_conflicts', { minecraft: null })
+    .then((map) => { state.conflicts = map || {}; renderMods(); })
+    .catch(() => {});
   refreshStatus();
   loadStoreProducts();
   setInterval(refreshStatus, 30000);

@@ -219,14 +219,35 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
         .ok_or_else(|| "Minecraft girişi başarısız.".to_string())?;
     let expires_in = mc.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(3600);
 
-    let prof_resp = http
+    let mut prof_resp = http
         .get("https://api.minecraftservices.com/minecraft/profile")
         .bearer_auth(mc_token)
         .send()
         .await
         .map_err(|e| format!("Minecraft profili alınamadı: {e}"))?;
     if prof_resp.status().as_u16() == 404 {
-        return Err("Bu Microsoft hesabında Minecraft: Java Edition yok.".into());
+        // Xbox Game Pass: lisans Minecraft servisine henüz işlenmemiş olabilir. Lisans sorgusu bunu tetikler,
+        // ardından profil bir kez daha okunur.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let hex = format!("{nanos:032x}");
+        let request_id = format!("{}-{}-4{}-8{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32]);
+        let _ = http
+            .get(format!("https://api.minecraftservices.com/entitlements/license?requestId={request_id}"))
+            .bearer_auth(mc_token)
+            .send()
+            .await;
+        prof_resp = http
+            .get("https://api.minecraftservices.com/minecraft/profile")
+            .bearer_auth(mc_token)
+            .send()
+            .await
+            .map_err(|e| format!("Minecraft profili alınamadı: {e}"))?;
+    }
+    if prof_resp.status().as_u16() == 404 {
+        return Err("Bu hesapta Java Edition oyuncu adı bulunamadı. Game Pass kullanıyorsan resmi Minecraft Launcher'da bu hesapla Java Edition'ı bir kez açıp adını seç, sonra tekrar dene.".into());
     }
     if !prof_resp.status().is_success() {
         return Err("Minecraft profili alınamadı.".into());

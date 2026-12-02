@@ -239,6 +239,146 @@ pub fn catalog() -> Vec<CatalogMod> {
 }
 
 /// Çözülen mod listesi + `incomplete`: bir mod geçici bir hatayla çözülemediyse true (listeye güvenilmemeli).
+/// slug -> bu modla birlikte çalışmayan katalog modlarının slug'ları (iki yönlü).
+pub type ConflictMap = HashMap<String, Vec<String>>;
+
+#[derive(Serialize, Deserialize)]
+struct ConflictCache {
+    mc: String,
+    time: u64,
+    map: ConflictMap,
+}
+
+const CONFLICT_CACHE_SECONDS: u64 = 24 * 3600;
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Çiftleri iki yönlü hale getirir; kataloğda olmayan ya da kendiyle çakışan çiftleri atar.
+fn symmetric(pairs: impl IntoIterator<Item = (String, String)>, known: &HashSet<String>) -> ConflictMap {
+    let mut map: HashMap<String, std::collections::BTreeSet<String>> = HashMap::new();
+    for (a, b) in pairs {
+        if a == b || !known.contains(&a) || !known.contains(&b) {
+            continue;
+        }
+        map.entry(a.clone()).or_default().insert(b.clone());
+        map.entry(b).or_default().insert(a);
+    }
+    map.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect()
+}
+
+/// Seçili modlar arasında önce seçilen kazanır: kendinden öncekilerden biriyle çakışan mod düşer.
+/// Döndürülen ikili: (tutulanlar, [(düşen, onu düşüren)]).
+pub fn drop_conflicting(selected: &[String], conflicts: &ConflictMap) -> (Vec<String>, Vec<(String, String)>) {
+    let mut kept: Vec<String> = Vec::new();
+    let mut dropped: Vec<(String, String)> = Vec::new();
+    for slug in selected {
+        let blocker = conflicts
+            .get(slug)
+            .and_then(|list| kept.iter().find(|k| list.contains(*k)))
+            .cloned();
+        match blocker {
+            Some(by) => dropped.push((slug.clone(), by)),
+            None => kept.push(slug.clone()),
+        }
+    }
+    (kept, dropped)
+}
+
+fn read_conflict_cache(path: &Path, mc_version: &str) -> Option<ConflictMap> {
+    let cache: ConflictCache = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    let fresh = now_seconds().saturating_sub(cache.time) < CONFLICT_CACHE_SECONDS;
+    (cache.mc == mc_version && fresh).then_some(cache.map)
+}
+
+/// Modrinth'in "incompatible" bağımlılık bilgisinden, katalogdaki modların birbiriyle çakışmalarını çıkarır.
+async fn modrinth_incompatibilities(known: &HashSet<String>, mc_version: &str) -> Result<Vec<(String, String)>, String> {
+    let http = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("LumSMP-Launcher/2.0")
+        .build()
+        .map_err(|e| format!("HTTP hatası: {e}"))?;
+    let slugs: Vec<String> = known.iter().cloned().collect();
+    let rows: Vec<(String, Option<String>, Vec<String>)> = stream::iter(slugs)
+        .map(|slug| {
+            let http = http.clone();
+            let mc = mc_version.to_string();
+            async move {
+                let url = format!(
+                    "https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc}%22%5D"
+                );
+                let Ok(resp) = http.get(&url).send().await else { return (slug, None, Vec::new()); };
+                if !resp.status().is_success() { return (slug, None, Vec::new()); }
+                let Ok(versions) = resp.json::<Vec<Value>>().await else { return (slug, None, Vec::new()); };
+                let Some(ver) = versions.first() else { return (slug, None, Vec::new()); };
+                let own = ver.get("project_id").and_then(|v| v.as_str()).map(str::to_string);
+                let bad: Vec<String> = ver
+                    .get("dependencies")
+                    .and_then(|v| v.as_array())
+                    .map(|deps| {
+                        deps.iter()
+                            .filter(|d| d.get("dependency_type").and_then(|t| t.as_str()) == Some("incompatible"))
+                            .filter_map(|d| d.get("project_id").and_then(|p| p.as_str()).map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (slug, own, bad)
+            }
+        })
+        .buffer_unordered(6)
+        .collect()
+        .await;
+    if rows.iter().all(|(_, own, _)| own.is_none()) {
+        return Err("Modrinth'e ulaşılamadı.".into());
+    }
+    let id_to_slug: HashMap<String, String> = rows
+        .iter()
+        .filter_map(|(slug, own, _)| own.clone().map(|id| (id, slug.clone())))
+        .collect();
+    let mut pairs = Vec::new();
+    for (slug, _, bad) in &rows {
+        for id in bad {
+            if let Some(other) = id_to_slug.get(id) {
+                pairs.push((slug.clone(), other.clone()));
+            }
+        }
+    }
+    Ok(pairs)
+}
+
+/// Katalogdaki uyumsuz mod çiftleri: elle yazılmış liste + Modrinth'in "incompatible" bilgisi.
+/// Sonuç 24 saat önbelleğe alınır; Modrinth'e ulaşılamazsa yalnızca elle yazılan liste döner.
+pub async fn detect_conflicts(root: &Path, mc_version: &str) -> ConflictMap {
+    let cat = catalog();
+    let known: HashSet<String> = cat.iter().map(|m| m.slug.clone()).collect();
+    let cache_path = root.join("lumsmp-conflicts.json");
+    if let Some(map) = read_conflict_cache(&cache_path, mc_version) {
+        return map;
+    }
+    let mut pairs: Vec<(String, String)> = cat
+        .iter()
+        .flat_map(|m| m.conflicts.iter().map(move |c| (m.slug.clone(), c.clone())))
+        .collect();
+    let online = modrinth_incompatibilities(&known, mc_version).await;
+    let reached = online.is_ok();
+    if let Ok(found) = online {
+        pairs.extend(found);
+    }
+    let map = symmetric(pairs, &known);
+    if reached {
+        let cache = ConflictCache { mc: mc_version.to_string(), time: now_seconds(), map: map.clone() };
+        if let Ok(text) = serde_json::to_string(&cache) {
+            let _ = fs::create_dir_all(root);
+            let _ = fs::write(&cache_path, text);
+        }
+    }
+    map
+}
+
 async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> Result<(Vec<(String, String, u64)>, bool), String> {
     if slugs.is_empty() {
         return Ok((Vec::new(), false));
@@ -346,7 +486,14 @@ where
     // 3. Optional Modrinth mods. Bunlar isteğe bağlıdır: Modrinth'e ulaşılamasa da oyun açılmalı,
     // mevcut modlar olduğu gibi kalmalı.
     let mut skipped: Vec<String> = Vec::new();
-    let (optional, incomplete) = match resolve_modrinth(&http, selected_slugs, mc_version).await {
+    // Uyumsuz iki mod birlikte seçilmişse (eski ayar, elle düzenleme) önce seçilen kalır, diğeri atlanır:
+    // ikisi birden yüklenirse oyun açılışta çöker.
+    let conflicts = detect_conflicts(root, mc_version).await;
+    let (selected_slugs, dropped) = drop_conflicting(selected_slugs, &conflicts);
+    for (slug, by) in &dropped {
+        skipped.push(format!("{slug}, {by} ile uyumsuz olduğu için yüklenmedi"));
+    }
+    let (optional, incomplete) = match resolve_modrinth(&http, &selected_slugs, mc_version).await {
         Ok(pair) => pair,
         Err(e) => {
             skipped.push(e);
@@ -431,4 +578,39 @@ pub fn list_folder_files(root: &Path, sub: &str, exts: &[&str]) -> Vec<MediaEntr
     }
     list.sort_by(|a, b| b.name.cmp(&a.name));
     list
+}
+
+#[cfg(test)]
+mod conflict_tests {
+    use super::*;
+
+    fn known(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn pairs_become_two_sided_and_unknown_mods_are_ignored() {
+        let map = symmetric(
+            vec![("a".to_string(), "b".to_string()), ("a".to_string(), "zzz".to_string()), ("c".to_string(), "c".to_string())],
+            &known(&["a", "b", "c"]),
+        );
+        assert_eq!(map.get("a"), Some(&vec!["b".to_string()]));
+        assert_eq!(map.get("b"), Some(&vec!["a".to_string()]));
+        assert!(!map.contains_key("c"));
+    }
+
+    #[test]
+    fn the_mod_chosen_first_wins() {
+        let map = symmetric(vec![("a".to_string(), "b".to_string())], &known(&["a", "b", "c"]));
+        let (kept, dropped) = drop_conflicting(&["b".to_string(), "c".to_string(), "a".to_string()], &map);
+        assert_eq!(kept, vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(dropped, vec![("a".to_string(), "b".to_string())]);
+    }
+
+    #[test]
+    fn no_conflicts_keeps_everything_in_order() {
+        let (kept, dropped) = drop_conflicting(&["x".to_string(), "y".to_string()], &ConflictMap::new());
+        assert_eq!(kept, vec!["x".to_string(), "y".to_string()]);
+        assert!(dropped.is_empty());
+    }
 }

@@ -311,6 +311,11 @@ fn get_catalog() -> Vec<mods::CatalogMod> {
 }
 
 #[tauri::command]
+async fn get_mod_conflicts(minecraft: Option<String>) -> mods::ConflictMap {
+    mods::detect_conflicts(&store::game_dir(), minecraft.as_deref().unwrap_or("26.3")).await
+}
+
+#[tauri::command]
 fn get_shader_catalog() -> Vec<mods::ShaderItem> {
     mods::shader_catalog()
 }
@@ -668,6 +673,7 @@ pub fn run() {
             refresh_news,
             open_external_url,
             get_catalog,
+            get_mod_conflicts,
             get_shader_catalog,
             install_shader,
             get_resourcepack_catalog,
