@@ -843,6 +843,7 @@ async function init() {
     }
   };
 
+  window.__TAURI__.event.listen('ms-warning', (e) => showError(`${e.payload} Oyun site hesabınla açılıyor.`));
   state.catalog = await invoke('get_catalog');
   state.shaderCatalog = await invoke('get_shader_catalog');
   state.packCatalog = await invoke('get_resourcepack_catalog');

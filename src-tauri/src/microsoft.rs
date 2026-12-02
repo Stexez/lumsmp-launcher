@@ -144,7 +144,23 @@ async fn interactive_code(app: &AppHandle, cfg: &AppConfig) -> Result<(String, S
     Ok((code, verifier))
 }
 
+/// Microsoft girişinin hangi adımda ne döndürdüğünü yazar (%APPDATA%/LumSMP Launcher/microsoft.log).
+/// Yalnızca adım adı, HTTP durumu ve hata kodu yazılır; anahtar ya da parola asla yazılmaz.
+fn trace(line: &str) {
+    use std::io::Write;
+    let dir = crate::store::app_data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("microsoft.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 100_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{} {line}", now_ms() / 1000);
+    }
+}
+
 async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<MinecraftAuth, String> {
+    trace("--- yeni deneme: Microsoft anahtari alindi");
     let xbl: Value = http
         .post("https://user.auth.xboxlive.com/user/authenticate")
         .json(&json!({
@@ -187,6 +203,7 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
         .map_err(|e| format!("XSTS bağlantısı başarısız: {e}"))?;
     let xsts_status = xsts_resp.status().as_u16();
     let xsts: Value = xsts_resp.json().await.unwrap_or_else(|_| json!({}));
+    trace(&format!("xbox ok; xsts HTTP {xsts_status} XErr {}", xsts.get("XErr").and_then(|v| v.as_u64()).unwrap_or(0)));
     if xsts_status != 200 {
         let err_code = xsts.get("XErr").and_then(|v| v.as_u64()).unwrap_or(0);
         let msg = match err_code {
@@ -210,6 +227,7 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
         .map_err(|e| format!("Minecraft servisine bağlanılamadı: {e}"))?;
     let mc_status = mc_resp.status().as_u16();
     let mc: Value = mc_resp.json().await.unwrap_or_else(|_| json!({}));
+    trace(&format!("minecraft girisi HTTP {mc_status}"));
     if mc_status == 403 {
         return Err("Bu launcher'ın Microsoft uygulaması henüz Mojang tarafından onaylanmadı.".into());
     }
@@ -225,6 +243,7 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
         .send()
         .await
         .map_err(|e| format!("Minecraft profili alınamadı: {e}"))?;
+    trace(&format!("profil HTTP {}", prof_resp.status().as_u16()));
     if prof_resp.status().as_u16() == 404 {
         // Xbox Game Pass: lisans Minecraft servisine henüz işlenmemiş olabilir. Lisans sorgusu bunu tetikler,
         // ardından profil bir kez daha okunur.
@@ -234,11 +253,21 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
             .unwrap_or(0);
         let hex = format!("{nanos:032x}");
         let request_id = format!("{}-{}-4{}-8{}-{}", &hex[0..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..32]);
-        let _ = http
+        let licence = http
             .get(format!("https://api.minecraftservices.com/entitlements/license?requestId={request_id}"))
             .bearer_auth(mc_token)
             .send()
             .await;
+        if let Ok(resp) = licence {
+            let status = resp.status().as_u16();
+            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            let names: Vec<&str> = body
+                .get("items")
+                .and_then(|v| v.as_array())
+                .map(|items| items.iter().filter_map(|i| i.get("name").and_then(|n| n.as_str())).collect())
+                .unwrap_or_default();
+            trace(&format!("lisans HTTP {status}: [{}]", names.join(",")));
+        }
         prof_resp = http
             .get("https://api.minecraftservices.com/minecraft/profile")
             .bearer_auth(mc_token)
@@ -249,6 +278,7 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
     if prof_resp.status().as_u16() == 404 {
         return Err("Bu hesapta Java Edition oyuncu adı bulunamadı. Game Pass kullanıyorsan resmi Minecraft Launcher'da bu hesapla Java Edition'ı bir kez açıp adını seç, sonra tekrar dene.".into());
     }
+    trace(&format!("son profil HTTP {}", prof_resp.status().as_u16()));
     if !prof_resp.status().is_success() {
         return Err("Minecraft profili alınamadı.".into());
     }

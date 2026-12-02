@@ -472,7 +472,16 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> Result<Value
         };
 
         let _ = app.emit("launch-progress", json!({ "stage": "auth", "done": 0, "total": 1 }));
-        let mc_auth = match minecraft_session(&state).await? {
+        // Microsoft doğrulaması başarısız olursa oyun yine site hesabıyla açılır (2.9.0 öncesi davranış);
+        // neden başarısız olduğu ekranda gösterilir ve microsoft.log'a yazılır.
+        let session = match minecraft_session(&state).await {
+            Ok(session) => session,
+            Err(message) => {
+                let _ = app.emit("ms-warning", message);
+                None
+            }
+        };
+        let mc_auth = match session {
             Some(ms) => {
                 if !ms.name.eq_ignore_ascii_case(&site_username) {
                     return Err(format!(
