@@ -244,6 +244,7 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
         .await
         .map_err(|e| format!("Minecraft profili alınamadı: {e}"))?;
     trace(&format!("profil HTTP {}", prof_resp.status().as_u16()));
+    let mut no_licence = false;
     if prof_resp.status().as_u16() == 404 {
         // Xbox Game Pass: lisans Minecraft servisine henüz işlenmemiş olabilir. Lisans sorgusu bunu tetikler,
         // ardından profil bir kez daha okunur.
@@ -267,6 +268,8 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
                 .map(|items| items.iter().filter_map(|i| i.get("name").and_then(|n| n.as_str())).collect())
                 .unwrap_or_default();
             trace(&format!("lisans HTTP {status}: [{}]", names.join(",")));
+            // Boş liste: ne satın alma ne geçerli Game Pass var (süresi dolmuş abonelik böyle görünür).
+            no_licence = status == 200 && body.get("items").and_then(|v| v.as_array()).is_some_and(|a| a.is_empty());
         }
         prof_resp = http
             .get("https://api.minecraftservices.com/minecraft/profile")
@@ -274,6 +277,9 @@ async fn minecraft_from_ms(http: &Client, ms_access_token: &str) -> Result<Minec
             .send()
             .await
             .map_err(|e| format!("Minecraft profili alınamadı: {e}"))?;
+    }
+    if prof_resp.status().as_u16() == 404 && no_licence {
+        return Err("Bu hesapta aktif Minecraft lisansı yok. Game Pass süren dolmuş olabilir. Yenileyince ya da oyunun olduğu hesapla girince bağlanır.".into());
     }
     if prof_resp.status().as_u16() == 404 {
         return Err("Bu hesapta Java Edition oyuncu adı bulunamadı. Game Pass kullanıyorsan resmi Minecraft Launcher'da bu hesapla Java Edition'ı bir kez açıp adını seç, sonra tekrar dene.".into());
