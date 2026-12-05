@@ -37,11 +37,16 @@ const CATALOG = Object.freeze([
   { slug: 'ksyxis', name: 'Ksyxis', category: 'performance', desc: "Minecraft'ın rastgele sayı üretimini hızlandırır." },
   { slug: 'noisium', name: 'Noisium', category: 'performance', desc: 'Yeni bölge (chunk) üretimini hızlandırır.' },
   { slug: 'nvidium', name: 'Nvidium', category: 'performance', desc: 'Sadece Nvidia ekran kartlarında Sodium\'u ekstra hızlandırır.' },
+  { slug: 'modernfix', name: 'ModernFix', category: 'performance', desc: 'Açılışı hızlandırır, RAM kullanımını düşürür, çeşitli hataları giderir.' },
+  { slug: 'lazydfu', name: 'LazyDFU', category: 'performance', desc: 'Gerekmeyen başlangıç işlemlerini geciktirip oyunu daha hızlı açar.' },
+  { slug: 'memoryleakfix', name: 'Memory Leak Fix', category: 'performance', desc: 'İstemcide zamanla biriken bellek sızıntılarını giderir.' },
+  { slug: 'rrls', name: 'Remove Reloading Screen', category: 'performance', desc: 'Kaynak paketleri arka planda yüklenir, oyunu kilitlemez.' },
 
   // görsel
   { slug: 'iris', name: 'Iris Shaders', category: 'visual', desc: 'Shader paketleri (BSL, Complementary vb.) kullanmanı sağlar.' },
   { slug: 'continuity', name: 'Continuity', category: 'visual', desc: 'Cam ve kitaplık gibi bloklarda bağlantılı dokular.' },
-  { slug: 'lambdynamiclights', name: 'LambDynamicLights', category: 'visual', desc: 'Elindeki meşale etrafını aydınlatır.' },
+  { slug: 'lambdynamiclights', name: 'LambDynamicLights', category: 'visual', desc: 'Elindeki meşale etrafını aydınlatır.', conflicts: ['dynamic-lights'] },
+  { slug: 'dynamic-lights', name: 'Dynamic Lights', category: 'visual', desc: "LambDynamicLights'a alternatif: elindeki ışık kaynağı etrafını aydınlatır.", conflicts: ['lambdynamiclights'] },
   { slug: 'entity-model-features', name: 'Entity Model Features', category: 'visual', desc: 'Kaynak paketlerindeki özel yaratık modellerini gösterir.' },
   { slug: 'entitytexturefeatures', name: 'Entity Texture Features', category: 'visual', desc: 'Rastgele ve parlayan yaratık dokularını destekler.' },
   { slug: '3dskinlayers', name: '3D Skin Layers', category: 'visual', desc: 'Skinlerin dış katmanını 3 boyutlu gösterir.' },
@@ -65,6 +70,21 @@ const CATALOG = Object.freeze([
   { slug: 'fabricskyboxes-interop', name: 'FabricSkyBoxes Interop', category: 'visual', desc: 'FabricSkyBoxes\'ı diğer görsel modlarla uyumlu çalıştırır.' },
   { slug: 'colorful-hearts', name: 'Colorful Hearts', category: 'visual', desc: 'Can ikonlarını etkiye göre (zehir, açlık vb.) renklendirir.' },
   { slug: 'cit-resewn', name: 'CIT Resewn', category: 'visual', desc: 'Kaynak paketlerinin özel eşya dokularını (CIT) destekler.' },
+  { slug: 'modelfix', name: 'Model Gap Fix', category: 'visual', desc: 'Blok ve eşya modellerindeki küçük görsel boşlukları (çatlak gibi görünen kısımları) giderir.' },
+  { slug: 'wakes', name: 'Wakes', category: 'visual', desc: 'Suda yüzerken ve tekneyle giderken dalga/köpük efekti ekler.' },
+  { slug: 'do-a-barrel-roll', name: 'Do a Barrel Roll', category: 'visual', desc: 'Elytra ile uçarken takla ve dönüş animasyonları ekler.' },
+  { slug: 'particular', name: 'Particular', category: 'visual', desc: 'Ateş böceği, kıvılcım gibi el yapımı görsel parçacık efektleri ekler.' },
+  { slug: 'blur-plus', name: 'Blur+', category: 'visual', desc: 'Menüdeki bulanıklaştırma efektini animasyonlu ve renkli yapar.' },
+  { slug: 'subtle-effects', name: 'Subtle Effects', category: 'visual', desc: 'Dünyaya küçük, göze batmayan parçacık ve ses detayları ekler.' },
+  { slug: 'explosive-enhancement', name: 'Explosive Enhancement', category: 'visual', desc: 'Patlama animasyonunu daha etkileyici gösterir.' },
+  { slug: 'spawn-animations', name: 'Spawn Animations', category: 'visual', desc: 'Düşman yaratıklar birden belirmek yerine topraktan çıkar/belirir gibi doğar.' },
+  { slug: 'effective', name: 'Effective', category: 'visual', desc: 'Dünyanın atmosferini küçük parçacık ve detaylarla güçlendirir.' },
+  { slug: 'advancement-plaques', name: 'Advancement Plaques', category: 'visual', desc: 'Sıkıcı başarım bildirimini daha gösterişli bir panoya çevirir.' },
+  { slug: 'show-me-your-skin', name: 'Show Me Your Skin!', category: 'visual', desc: 'Zırhı gizleyip skinini göstermeni sağlar.' },
+  { slug: 'yes-steve-model', name: 'Yes Steve Model', category: 'visual', desc: 'Oyuncu modelinde küçük görsel özelleştirmeler sunar.' },
+  { slug: 'female-gender', name: 'Female Gender Mod', category: 'visual', desc: 'Oyuncu modeline ek görünüm/özelleştirme seçenekleri ekler.' },
+  { slug: 'tool-trims', name: 'Tool Trims', category: 'visual', desc: 'Zırhlarda olduğu gibi aletlerine de süsleme (trim) uygulamanı sağlar.' },
+  { slug: 'make_bubbles_pop', name: 'Make Bubbles Pop', category: 'visual', desc: 'Su altındaki hava kabarcıklarını daha gerçekçi patlatır.' },
 
   // animasyon
   { slug: 'punchy-fpa', name: 'Punchy!', category: 'animation', desc: 'Birinci şahısta vuruş, yeme ve eşya animasyonları.', conflicts: ['first-person-model'] },
@@ -72,6 +92,8 @@ const CATALOG = Object.freeze([
   { slug: 'not-enough-animations', name: 'Not Enough Animations', category: 'animation', desc: 'Harita tutma, yeme, merdiven gibi eksik animasyonlar.' },
   { slug: 'emotecraft', name: 'Emotecraft', category: 'animation', desc: "Dans ve selamlama gibi emote'lar; aynı modu kullananlar birbirini görür." },
   { slug: 'first-person-model', name: 'First-person Model', category: 'animation', desc: 'Aşağı bakınca kendi vücudunu görürsün.', conflicts: ['punchy-fpa'] },
+  { slug: 'hold-my-items', name: 'Hold My Items', category: 'animation', desc: 'Birinci şahısta ellerini de görürsün.' },
+  { slug: 'eating-animation', name: 'Eating Animation', category: 'animation', desc: 'Yiyecek ve içeceklere küçük animasyon sprite\'ları ekler.' },
 
   // harita & bilgi
   { slug: 'xaeros-minimap', name: 'Xaero\'s Minimap', category: 'info', desc: 'Köşede mini harita ve yol noktaları.', conflicts: ['journeymap'] },
@@ -90,6 +112,11 @@ const CATALOG = Object.freeze([
   { slug: 'shulkerboxtooltip', name: 'Shulker Box Tooltip', category: 'info', desc: 'Shulker kutusunun içini açmadan gösterir.' },
   { slug: 'chat-heads', name: 'Chat Heads', category: 'info', desc: 'Sohbette oyuncu kafalarını gösterir.' },
   { slug: 'paginatedadvancements', name: 'Paginated Advancements', category: 'info', desc: 'Başarımlar ekranını büyük ve sayfalı yapar.' },
+  { slug: 'better-stats', name: 'Better Statistics Screen', category: 'info', desc: 'İstatistik ekranını düzenli, aranabilir ve okunur yapar.' },
+  { slug: 'enchantment-descriptions', name: 'Enchantment Descriptions', category: 'info', desc: 'Büyülü kitaplarda büyünün ne işe yaradığını açıklar.' },
+  { slug: 'pick-up-notifier', name: 'Pick Up Notifier', category: 'info', desc: 'Topladığın her eşya için ekranda bildirim gösterir.' },
+  { slug: 'better-ping-display-fabric', name: 'Better Ping Display', category: 'info', desc: 'Oyuncu listesinde herkesin pingini sayı olarak gösterir.' },
+  { slug: 'ukus-armor-hud', name: "uku's Armor HUD", category: 'info', desc: 'Zırh parçalarını ve dayanıklılıklarını küçük bir panelde gösterir.' },
 
   // kolaylık
   { slug: 'modmenu', name: 'Mod Menu', category: 'utility', desc: 'Oyun içinden modları görüp ayarlarını açarsın.', default: true },
@@ -110,12 +137,16 @@ const CATALOG = Object.freeze([
   { slug: 'fabrishot', name: 'Fabrishot', category: 'utility', desc: 'Çok yüksek çözünürlükte ekran görüntüsü alır.' },
   { slug: 'notenoughcrashes', name: 'Not Enough Crashes', category: 'utility', desc: 'Oyun çökünce masaüstüne atmaz, ana menüye döndürür.' },
   { slug: 'litematica', name: 'Litematica', category: 'utility', desc: 'Şema (schematic) yükleyip yapı inşa etmeyi kolaylaştırır.' },
+  { slug: 'chatanimation', name: 'Chat Animation (Smooth Chat)', category: 'utility', desc: 'Sohbet mesajlarının yumuşak bir animasyonla belirmesini sağlar.' },
+  { slug: 'exposure', name: 'Exposure', category: 'utility', desc: 'Oyun içinde fotoğraf makinesiyle kare çekip saklarsın.' },
+  { slug: 'smooth-swapping', name: 'Smooth Swapping', category: 'utility', desc: 'Envanterde eşyaları taşırken yumuşak bir animasyon gösterir.' },
 
   // ses
   { slug: 'ambientsounds', name: 'AmbientSounds', category: 'sound', desc: 'Biyoma göre kuş, rüzgâr, mağara sesleri.' },
   { slug: 'sound-physics-remastered', name: 'Sound Physics Remastered', category: 'sound', desc: 'Mağarada yankı, duvar arkasında boğuk ses.' },
   { slug: 'presence-footsteps', name: 'Presence Footsteps', category: 'sound', desc: 'Zemine göre gerçekçi ayak sesleri.' },
   { slug: 'sound-controller', name: 'Sound Controller', category: 'sound', desc: 'Her sesin seviyesini ayrı ayrı ayarlarsın.' },
+  { slug: 'coolrain', name: 'Cool Rain', category: 'sound', desc: 'Yağmurda bloklara göre değişen ortam sesleri ekler.' },
 ]);
 
 // Kategori paketleri (OneClient tarzı "kategorini seç, kur"): ilk açılıştaki seçim ekranı ve Modlar
