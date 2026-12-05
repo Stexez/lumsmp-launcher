@@ -32,6 +32,11 @@ const CATALOG = Object.freeze([
   { slug: 'reeses-sodium-options', name: 'Reese\'s Sodium Options', category: 'performance', desc: 'Sodium ayar ekranını sekmeli ve düzenli hale getirir.' },
   { slug: 'language-reload', name: 'Language Reload', category: 'performance', desc: 'Dil değiştirmeyi ve oyunun açılışını hızlandırır.' },
   { slug: 'fastquit', name: 'FastQuit', category: 'performance', desc: 'Dünyadan çıkarken kayıt ekranında bekletmez.' },
+  { slug: 'indium', name: 'Indium', category: 'performance', desc: "Sodium kullanırken shader (Iris) uyumluluğu için gereken destek modu." },
+  { slug: 'enhancedblockentities', name: 'Enhanced Block Entities', category: 'performance', desc: 'Sandık, tabela gibi blokları daha az kasarak çizer.' },
+  { slug: 'ksyxis', name: 'Ksyxis', category: 'performance', desc: "Minecraft'ın rastgele sayı üretimini hızlandırır." },
+  { slug: 'noisium', name: 'Noisium', category: 'performance', desc: 'Yeni bölge (chunk) üretimini hızlandırır.' },
+  { slug: 'nvidium', name: 'Nvidium', category: 'performance', desc: 'Sadece Nvidia ekran kartlarında Sodium\'u ekstra hızlandırır.' },
 
   // görsel
   { slug: 'iris', name: 'Iris Shaders', category: 'visual', desc: 'Shader paketleri (BSL, Complementary vb.) kullanmanı sağlar.' },
@@ -56,6 +61,10 @@ const CATALOG = Object.freeze([
   { slug: 'legendary-tooltips', name: 'Legendary Tooltips', category: 'visual', desc: 'Nadir eşyalara süslü açıklama kutuları.' },
   { slug: 'polytone', name: 'Polytone', category: 'visual', desc: 'Kaynak paketlerinin blok rengi, biyom rengi ve ses özelleştirmelerini açar.' },
   { slug: 'dark-loading-screen', name: 'Dark Loading Screen', category: 'visual', desc: 'Açılış ekranını koyu renk yapar.' },
+  { slug: 'fabricskyboxes', name: 'FabricSkyBoxes', category: 'visual', desc: 'Kaynak paketlerinin özel gökyüzü arka planlarını açar.' },
+  { slug: 'fabricskyboxes-interop', name: 'FabricSkyBoxes Interop', category: 'visual', desc: 'FabricSkyBoxes\'ı diğer görsel modlarla uyumlu çalıştırır.' },
+  { slug: 'colorful-hearts', name: 'Colorful Hearts', category: 'visual', desc: 'Can ikonlarını etkiye göre (zehir, açlık vb.) renklendirir.' },
+  { slug: 'cit-resewn', name: 'CIT Resewn', category: 'visual', desc: 'Kaynak paketlerinin özel eşya dokularını (CIT) destekler.' },
 
   // animasyon
   { slug: 'punchy-fpa', name: 'Punchy!', category: 'animation', desc: 'Birinci şahısta vuruş, yeme ve eşya animasyonları.', conflicts: ['first-person-model'] },
