@@ -386,24 +386,33 @@ enum ResolveTarget {
     Pinned { project_id: String, version_id: String },
 }
 
+/// Bir proje icin hangi turden surum secildigini izler: Pinned, Slug'dan daha guclu kabul edilir.
+/// Sodium'u kullanicinin direkt sectigi "en yeni surum" (Slug) ile Reese's Sodium Options/Sodium
+/// Extra gibi bagimli modlarin istedigi tam surum (Pinned) ayni kuyrukta yarisirsa, hangisinin
+/// ONCE islendigi kuyruk sirasina (LIFO + secim sirasina) bagliydi; bu da "Incompatible mods
+/// found!" hatasina yol aciyordu. Artik Pinned, hangi sirada gelirse gelsin onceki Slug
+/// cozumunun uzerine yazar; bir proje Pinned'e kilitlendikten sonra baska Slug/Pinned istegi yok
+/// sayilir.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum ResolvedKind {
+    Slug,
+    Pinned,
+}
+
 async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> Result<(Vec<(String, String, u64)>, bool), String> {
     if slugs.is_empty() {
         return Ok((Vec::new(), false));
     }
     let mut incomplete = false;
     let mut resolved: HashMap<String, (String, String, u64)> = HashMap::new();
+    let mut resolved_kind: HashMap<String, ResolvedKind> = HashMap::new();
+    let mut fetched_slugs: HashSet<String> = HashSet::new();
     let mut queue: Vec<ResolveTarget> = slugs.iter().cloned().map(ResolveTarget::Slug).collect();
-    let mut visited: HashSet<String> = HashSet::new();
 
     while let Some(target) = queue.pop() {
-        let dedup_key = match &target {
-            ResolveTarget::Slug(slug) => slug.clone(),
-            ResolveTarget::Pinned { project_id, .. } => project_id.clone(),
-        };
-        if !visited.insert(dedup_key) { continue; }
-
-        let ver: Value = match &target {
+        let (ver, kind, dedup_project_hint): (Value, ResolvedKind, Option<&str>) = match &target {
             ResolveTarget::Slug(slug) => {
+                if !fetched_slugs.insert(slug.clone()) { continue; }
                 let url = format!(
                     "https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc_version}%22%5D"
                 );
@@ -416,9 +425,10 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
                 }
                 let Ok(arr) = resp.json::<Vec<Value>>().await else { incomplete = true; continue; };
                 let Some(ver) = arr.into_iter().next() else { continue; };
-                ver
+                (ver, ResolvedKind::Slug, None)
             }
-            ResolveTarget::Pinned { version_id, .. } => {
+            ResolveTarget::Pinned { project_id, version_id } => {
+                if resolved_kind.get(project_id) == Some(&ResolvedKind::Pinned) { continue; }
                 // Bagimli modun ACIKCA istedigi tam surum: mc_version filtresi uygulanmaz, bu zaten
                 // o modun kendi uyumlu dedigi tek surum - boylece Sodium/Iris gibi birbirine bagli
                 // modlarin "her biri ayri ayri en yeniyi sec" yuzunden birbiriyle uyumsuz cikmasi
@@ -431,18 +441,31 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
                     continue;
                 }
                 match resp.json::<Value>().await {
-                    Ok(v) => v,
+                    Ok(v) => (v, ResolvedKind::Pinned, Some(project_id.as_str())),
                     Err(_) => { incomplete = true; continue; }
                 }
             }
         };
+
+        // Gercek project_id, Modrinth'in dondurdugu surum nesnesinden gelir (Slug istegi bir
+        // slug ya da id ile yapilmis olabilir, ikisi de ayni projeye cikar).
+        let project_id = ver.get("project_id").and_then(|v| v.as_str())
+            .or(dedup_project_hint)
+            .map(str::to_string);
+        let Some(project_id) = project_id else { continue; };
+
+        // Bu proje icin zaten Pinned bir surum kilitliyse, bu Slug ("en yeni") sonucunu yok say.
+        if kind == ResolvedKind::Slug && resolved_kind.get(&project_id) == Some(&ResolvedKind::Pinned) {
+            continue;
+        }
 
         if let Some(files) = ver.get("files").and_then(|v| v.as_array()) {
             let primary = files.iter().find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true)).or_else(|| files.first());
             if let Some(f) = primary {
                 if let (Some(fname), Some(furl)) = (f.get("filename").and_then(|v| v.as_str()), f.get("url").and_then(|v| v.as_str())) {
                     let size = f.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-                    resolved.insert(fname.to_lowercase(), (fname.to_string(), furl.to_string(), size));
+                    resolved.insert(project_id.clone(), (fname.to_string(), furl.to_string(), size));
+                    resolved_kind.insert(project_id.clone(), kind);
                 }
             }
         }
@@ -450,7 +473,7 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
             for dep in deps {
                 if dep.get("dependency_type").and_then(|v| v.as_str()) != Some("required") { continue; }
                 let Some(pid) = dep.get("project_id").and_then(|v| v.as_str()) else { continue; };
-                if visited.contains(pid) { continue; }
+                if resolved_kind.get(pid) == Some(&ResolvedKind::Pinned) { continue; }
                 match dep.get("version_id").and_then(|v| v.as_str()) {
                     Some(vid) => queue.push(ResolveTarget::Pinned { project_id: pid.to_string(), version_id: vid.to_string() }),
                     None => queue.push(ResolveTarget::Slug(pid.to_string())),
