@@ -379,29 +379,64 @@ pub async fn detect_conflicts(root: &Path, mc_version: &str) -> ConflictMap {
     map
 }
 
+/// Kuyruk ögesi: ya "bu proje icin mc_version'a uygun en yeni surumu al" (Slug) ya da
+/// bagimli bir modun ACIKCA istedigi tam surum (Pinned).
+enum ResolveTarget {
+    Slug(String),
+    Pinned { project_id: String, version_id: String },
+}
+
 async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> Result<(Vec<(String, String, u64)>, bool), String> {
     if slugs.is_empty() {
         return Ok((Vec::new(), false));
     }
     let mut incomplete = false;
     let mut resolved: HashMap<String, (String, String, u64)> = HashMap::new();
-    let mut queue: Vec<String> = slugs.to_vec();
+    let mut queue: Vec<ResolveTarget> = slugs.iter().cloned().map(ResolveTarget::Slug).collect();
     let mut visited: HashSet<String> = HashSet::new();
 
-    while let Some(slug) = queue.pop() {
-        if !visited.insert(slug.clone()) { continue; }
-        let url = format!(
-            "https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc_version}%22%5D"
-        );
-        let resp = http.get(&url).send().await
-            .map_err(|_| "Seçtiğin modlar Modrinth'ten alınamadı. İnternetini kontrol edip tekrar dene.".to_string())?;
-        // Tek bir modun bulunamaması (404/410) ya da geçici hatası (429/5xx) diğerlerini ve oyuna girişi engellemez.
-        if !resp.status().is_success() {
-            if !matches!(resp.status().as_u16(), 404 | 410) { incomplete = true; }
-            continue;
-        }
-        let Ok(arr) = resp.json::<Vec<Value>>().await else { incomplete = true; continue; };
-        let Some(ver) = arr.first() else { continue; };
+    while let Some(target) = queue.pop() {
+        let dedup_key = match &target {
+            ResolveTarget::Slug(slug) => slug.clone(),
+            ResolveTarget::Pinned { project_id, .. } => project_id.clone(),
+        };
+        if !visited.insert(dedup_key) { continue; }
+
+        let ver: Value = match &target {
+            ResolveTarget::Slug(slug) => {
+                let url = format!(
+                    "https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc_version}%22%5D"
+                );
+                let resp = http.get(&url).send().await
+                    .map_err(|_| "Seçtiğin modlar Modrinth'ten alınamadı. İnternetini kontrol edip tekrar dene.".to_string())?;
+                // Tek bir modun bulunamaması (404/410) ya da geçici hatası (429/5xx) diğerlerini ve oyuna girişi engellemez.
+                if !resp.status().is_success() {
+                    if !matches!(resp.status().as_u16(), 404 | 410) { incomplete = true; }
+                    continue;
+                }
+                let Ok(arr) = resp.json::<Vec<Value>>().await else { incomplete = true; continue; };
+                let Some(ver) = arr.into_iter().next() else { continue; };
+                ver
+            }
+            ResolveTarget::Pinned { version_id, .. } => {
+                // Bagimli modun ACIKCA istedigi tam surum: mc_version filtresi uygulanmaz, bu zaten
+                // o modun kendi uyumlu dedigi tek surum - boylece Sodium/Iris gibi birbirine bagli
+                // modlarin "her biri ayri ayri en yeniyi sec" yuzunden birbiriyle uyumsuz cikmasi
+                // onlenir (Fabric'in "Incompatible mods found" hatasi).
+                let url = format!("https://api.modrinth.com/v2/version/{version_id}");
+                let resp = http.get(&url).send().await
+                    .map_err(|_| "Seçtiğin modlar Modrinth'ten alınamadı. İnternetini kontrol edip tekrar dene.".to_string())?;
+                if !resp.status().is_success() {
+                    if !matches!(resp.status().as_u16(), 404 | 410) { incomplete = true; }
+                    continue;
+                }
+                match resp.json::<Value>().await {
+                    Ok(v) => v,
+                    Err(_) => { incomplete = true; continue; }
+                }
+            }
+        };
+
         if let Some(files) = ver.get("files").and_then(|v| v.as_array()) {
             let primary = files.iter().find(|f| f.get("primary").and_then(|b| b.as_bool()) == Some(true)).or_else(|| files.first());
             if let Some(f) = primary {
@@ -413,12 +448,12 @@ async fn resolve_modrinth(http: &Client, slugs: &[String], mc_version: &str) -> 
         }
         if let Some(deps) = ver.get("dependencies").and_then(|v| v.as_array()) {
             for dep in deps {
-                if dep.get("dependency_type").and_then(|v| v.as_str()) == Some("required") {
-                    if let Some(pid) = dep.get("project_id").and_then(|v| v.as_str()) {
-                        if !visited.contains(pid) {
-                            queue.push(pid.to_string());
-                        }
-                    }
+                if dep.get("dependency_type").and_then(|v| v.as_str()) != Some("required") { continue; }
+                let Some(pid) = dep.get("project_id").and_then(|v| v.as_str()) else { continue; };
+                if visited.contains(pid) { continue; }
+                match dep.get("version_id").and_then(|v| v.as_str()) {
+                    Some(vid) => queue.push(ResolveTarget::Pinned { project_id: pid.to_string(), version_id: vid.to_string() }),
+                    None => queue.push(ResolveTarget::Slug(pid.to_string())),
                 }
             }
         }
